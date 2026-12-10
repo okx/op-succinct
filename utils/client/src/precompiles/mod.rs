@@ -1,13 +1,19 @@
 //! [`PrecompileProvider`] for FPVM-accelerated OP Stack precompiles.
 
 use alloc::string::String;
+use alloy_evm::{
+    precompiles::{Precompile, PrecompileInput, PrecompilesMap},
+    Database, EvmInternals,
+};
+use alloy_op_evm::XLayerPrecompiles;
 use alloy_primitives::{map::AddressSet, Address};
-use op_revm::{precompiles::OpPrecompiles, OpSpecId};
+use op_revm::OpSpecId;
 use revm::{
-    context::{Cfg, ContextTr},
+    context::{Block, Cfg, ContextTr, LocalContextTr, Transaction},
     context_interface::JournalTr,
-    handler::{precompile_output_to_interpreter_result, EthPrecompiles, PrecompileProvider},
-    interpreter::{CallInput, CallInputs, InterpreterResult},
+    handler::{precompile_output_to_interpreter_result, PrecompileProvider},
+    interpreter::{CallInputs, InterpreterResult},
+    Context, Journal,
 };
 #[cfg(any(test, target_os = "zkvm"))]
 use revm_precompile::PrecompileId;
@@ -64,10 +70,14 @@ fn get_precompile_tracker_name(id: &PrecompileId) -> Option<&'static str> {
 }
 
 /// The ZKVM-cycle-tracking precompiles.
+///
+/// The set is [`XLayerPrecompiles`] for the spec, i.e. exactly what the node executes (including
+/// the XLayer PQ precompiles such as SLH-DSA). None of the XLayer precompiles are accelerated: they
+/// run as plain guest code.
 #[derive(Debug)]
 pub struct OpZkvmPrecompiles {
-    /// The default [`EthPrecompiles`] provider.
-    inner: EthPrecompiles,
+    /// The XLayer precompile set for [`Self::spec`].
+    inner: PrecompilesMap,
     /// The [`OpSpecId`] of the precompiles.
     spec: OpSpecId,
 }
@@ -76,20 +86,22 @@ impl OpZkvmPrecompiles {
     /// Create a new precompile provider with the given [`OpSpecId`].
     #[inline]
     pub fn new_with_spec(spec: OpSpecId) -> Self {
-        let precompiles = OpPrecompiles::new_with_spec(spec).precompiles();
-
-        Self { inner: EthPrecompiles { precompiles, spec: spec.into_eth_spec() }, spec }
+        Self { inner: XLayerPrecompiles::new(spec).into_inner(), spec }
     }
 }
 
-impl<CTX> PrecompileProvider<CTX> for OpZkvmPrecompiles
+impl<BLOCK, TX, CFG, DB, CHAIN> PrecompileProvider<Context<BLOCK, TX, CFG, DB, Journal<DB>, CHAIN>>
+    for OpZkvmPrecompiles
 where
-    CTX: ContextTr<Cfg: Cfg<Spec = OpSpecId>>,
+    BLOCK: Block,
+    TX: Transaction,
+    CFG: Cfg<Spec = OpSpecId>,
+    DB: Database,
 {
     type Output = InterpreterResult;
 
     #[inline]
-    fn set_spec(&mut self, spec: <CTX::Cfg as Cfg>::Spec) -> bool {
+    fn set_spec(&mut self, spec: CFG::Spec) -> bool {
         if spec == self.spec {
             return false;
         }
@@ -99,50 +111,51 @@ where
 
     // NOTE: This `run` mirrors the canonical `EthPrecompiles::run` in
     // revm-handler v15.0.0 / op-revm v15.0.0, with cycle-tracker prints
-    // wrapped around `precompile.execute()` for the zkVM target. Keep the
+    // wrapped around `precompile.call()` for the zkVM target. Keep the
     // body in sync when bumping revm-handler / op-revm — see
     // https://github.com/bluealloy/revm/blob/9bc0c04fda0891e0e8d2e2a6dfd0af81c2af18c4/crates/handler/src/precompile_provider.rs#L99-L160
     #[inline]
     fn run(
         &mut self,
-        context: &mut CTX,
+        context: &mut Context<BLOCK, TX, CFG, DB, Journal<DB>, CHAIN>,
         inputs: &CallInputs,
     ) -> Result<Option<Self::Output>, String> {
         // Bail before materializing input bytes when the call is not to a
         // precompile; this mirrors canonical revm and keeps the
         // non-precompile call path cheap in the zkVM.
-        let Some(precompile) = self.inner.precompiles.get(&inputs.bytecode_address) else {
+        let Some(precompile) = self.inner.get(&inputs.bytecode_address) else {
             return Ok(None);
         };
 
         // Track cycles for accelerated precompiles. zkVM acceleration comes
         // from patched crypto crates ([patch.crates-io] in workspace
-        // Cargo.toml); the wrapper only adds cycle-tracker prints.
+        // Cargo.toml); the wrapper only adds cycle-tracker prints. The XLayer
+        // precompiles (e.g. SLH-DSA) have no tracker name and are not accelerated.
         #[cfg(target_os = "zkvm")]
-        let tracker_name = get_precompile_tracker_name(precompile.id());
+        let tracker_name = get_precompile_tracker_name(precompile.precompile_id());
 
-        use revm::context::LocalContextTr;
         let exec_result = {
-            // SP1 program builds pull in `winnow`, which implements
-            // `AsRef<{BStr,Bytes}> for [u8]`, making `r.as_ref()` ambiguous
-            // in the riscv32 target. `Option::as_deref` is unambiguous
-            // because it knows the `Deref::Target = [u8]`, so we keep this
-            // shape rather than the literal canonical revm form.
-            let shared_buffer;
-            let input_bytes = match &inputs.input {
-                CallInput::SharedBuffer(range) => {
-                    shared_buffer = context.local().shared_memory_buffer_slice(range.clone());
-                    shared_buffer.as_deref().unwrap_or(&[])
-                }
-                CallInput::Bytes(bytes) => bytes.0.iter().as_slice(),
-            };
+            let (block, tx, cfg, journal, _, local) = context.all_mut();
 
             #[cfg(target_os = "zkvm")]
             if let Some(name) = tracker_name {
                 println!("cycle-tracker-report-start: precompile-{}", name);
             }
 
-            let exec_result = precompile.execute(input_bytes, inputs.gas_limit, inputs.reservoir);
+            // `Deref` to `[u8]` instead of `AsRef`: SP1 program builds pull in `winnow`, which
+            // makes `.as_ref()` on byte slices ambiguous on the riscv32 target.
+            let input = inputs.input.as_bytes_local(local);
+            let exec_result = precompile.call(PrecompileInput {
+                data: &input,
+                gas: inputs.gas_limit,
+                reservoir: inputs.reservoir,
+                caller: inputs.caller,
+                value: inputs.call_value(),
+                is_static: inputs.is_static,
+                internals: EvmInternals::new(journal, block, cfg, tx),
+                target_address: inputs.target_address,
+                bytecode_address: inputs.bytecode_address,
+            });
 
             #[cfg(target_os = "zkvm")]
             if let Some(name) = tracker_name {
@@ -175,12 +188,14 @@ where
 
     #[inline]
     fn warm_addresses(&self) -> &AddressSet {
-        self.inner.warm_addresses()
+        PrecompileProvider::<Context<BLOCK, TX, CFG, DB, Journal<DB>, CHAIN>>::warm_addresses(
+            &self.inner,
+        )
     }
 
     #[inline]
     fn contains(&self, address: &Address) -> bool {
-        self.inner.contains(address)
+        self.inner.get(address).is_some()
     }
 }
 
@@ -189,10 +204,12 @@ mod tests {
     use super::*;
     use alloc::vec::Vec;
     use alloy_primitives::{Bytes, B256, U256};
-    use op_revm::{precompiles::bn254_pair, DefaultOp as _, OpContext};
+    use op_revm::{
+        precompiles::{bn254_pair, OpPrecompiles},
+        DefaultOp as _, OpContext,
+    };
     use revm::{
         bytecode::Bytecode,
-        context::LocalContextTr as _,
         database::EmptyDB,
         handler::PrecompileProvider,
         interpreter::{CallInput, CallScheme, CallValue, InstructionResult},
@@ -506,8 +523,18 @@ mod tests {
         }
     }
 
+    /// Precompiles XLayer adds on top of the canonical OP set (ML-DSA-65 and SLH-DSA-SHA2-128s).
+    const XLAYER_PQ_ADDRESSES: [Address; 2] =
+        [alloy_primitives::address!("0x786c617965720000000000000000000000000100"), SLH_DSA_ADDRESS];
+
+    const SLH_DSA_ADDRESS: Address =
+        alloy_primitives::address!("0x786c617965720000000000000000000000000101");
+
+    /// The ZKVM set must be exactly the canonical OP set plus the XLayer PQ precompiles: a missing
+    /// XLayer precompile makes the proof diverge from the node, an extra one makes it diverge from
+    /// the chain.
     #[test]
-    fn test_zkvm_precompiles_match_op_revm_precompiles() {
+    fn test_zkvm_precompiles_are_op_revm_precompiles_plus_xlayer_pq() {
         for spec in ALL_OP_SPECS {
             let op_precompiles = OpPrecompiles::new_with_spec(spec);
             let zkvm_precompiles = OpZkvmPrecompiles::new_with_spec(spec);
@@ -527,17 +554,17 @@ mod tests {
 
             assert_eq!(
                 zkvm_addresses.len(),
-                op_addresses.len(),
-                "ZKVM and canonical OP precompile counts must match for {spec:?}",
+                op_addresses.len() + XLAYER_PQ_ADDRESSES.len(),
+                "ZKVM precompile count must be canonical OP + XLayer PQ for {spec:?}",
             );
 
-            for address in &op_addresses {
+            for address in op_addresses.iter().chain(&XLAYER_PQ_ADDRESSES) {
                 assert!(
                     <OpZkvmPrecompiles as PrecompileProvider<TestContext>>::contains(
                         &zkvm_precompiles,
                         address,
                     ),
-                    "ZKVM precompiles missing canonical OP precompile {address:?} for {spec:?}",
+                    "ZKVM precompiles missing {address:?} for {spec:?}",
                 );
             }
 
@@ -546,11 +573,73 @@ mod tests {
                     <OpPrecompiles as PrecompileProvider<TestContext>>::contains(
                         &op_precompiles,
                         address,
-                    ),
-                    "ZKVM precompiles contain non-canonical OP precompile {address:?} for {spec:?}",
+                    ) || XLAYER_PQ_ADDRESSES.contains(address),
+                    "ZKVM precompiles contain unexpected precompile {address:?} for {spec:?}",
                 );
             }
         }
+    }
+
+    fn slh_dsa_valid_input() -> Vec<u8> {
+        let hex = include_str!("../../testdata/slh_dsa_sha2_128s_e2e_input.hex");
+        let input = alloy_primitives::hex::decode(hex.trim()).expect("fixture is valid hex");
+        assert_eq!(input.len(), 32 + 32 + 7856, "fixture is pk ++ msg ++ sig");
+        input
+    }
+
+    fn run_slh_dsa(input: Vec<u8>, gas_limit: u64) -> InterpreterResult {
+        run_zkvm_precompile(
+            OpSpecId::KARST,
+            &create_call_inputs(SLH_DSA_ADDRESS, Bytes::from(input), gas_limit),
+        )
+        .expect("SLH-DSA never returns a fatal error")
+        .expect("SLH-DSA address is a precompile in the ZKVM set")
+    }
+
+    /// A valid signature returns the 32-byte word `1` and charges the flat 60_000 gas.
+    #[test]
+    fn test_slh_dsa_valid_signature_returns_one_and_charges_flat_gas() {
+        let result = run_slh_dsa(slh_dsa_valid_input(), 100_000);
+
+        assert_eq!(result.result, InstructionResult::Return);
+        assert_eq!(result.output, Bytes::from(U256::from(1).to_be_bytes::<32>().to_vec()));
+        assert_eq!(result.gas.total_gas_spent(), 60_000);
+    }
+
+    /// Any tampered or malformed input returns the zero word, never reverts, and still charges
+    /// the flat gas.
+    #[test]
+    fn test_slh_dsa_invalid_input_returns_zero_and_charges_flat_gas() {
+        let valid = slh_dsa_valid_input();
+        let mut bad_pk = valid.clone();
+        bad_pk[0] ^= 1;
+        let mut bad_msg = valid.clone();
+        bad_msg[32] ^= 1;
+        let mut bad_sig = valid.clone();
+        bad_sig[64] ^= 1;
+        let mut too_long = valid.clone();
+        too_long.push(0);
+        let too_short = valid[..valid.len() - 1].to_vec();
+
+        for (name, input) in [
+            ("tampered pk", bad_pk),
+            ("tampered msg", bad_msg),
+            ("tampered sig", bad_sig),
+            ("one byte too long", too_long),
+            ("one byte too short", too_short),
+        ] {
+            let result = run_slh_dsa(input, 100_000);
+            assert_eq!(result.result, InstructionResult::Return, "{name}");
+            assert_eq!(result.output, Bytes::from([0u8; 32].to_vec()), "{name}");
+            assert_eq!(result.gas.total_gas_spent(), 60_000, "{name}");
+        }
+    }
+
+    /// One gas short of the flat cost is an out-of-gas halt.
+    #[test]
+    fn test_slh_dsa_out_of_gas_below_flat_cost() {
+        let result = run_slh_dsa(slh_dsa_valid_input(), 59_999);
+        assert_eq!(result.result, InstructionResult::PrecompileOOG);
     }
 
     #[test]
