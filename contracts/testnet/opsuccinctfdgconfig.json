@@ -19,7 +19,7 @@
   "systemConfigAddress": "0x06be4b4a9a28ff8eed6da09447bc5daa676efac3",
   "optimismPortal2Address": "0x1529a34331d7d85c8868fc88ec730ae56d3ec9c0",
   "useSp1MockVerifier": false,
-  "rangeVkeyCommitment": "0x73c2732c53f27a746257ba300dabb9ab42fe8cc2403e0c460f85a1f03fc9733a",
-  "aggregationVkey": "0x003bf9678889c718e8d76223bd8ceac839791b53eb0f0cb8ad6734cec4c0322c",
+  "rangeVkeyCommitment": "0x1b46760409e95a941b6666ed27ac288018cac7d2724bba9a40d304193f61d736",
+  "aggregationVkey": "0x00e9e9a0722a798c02a652057d100bb1a1f5f934ef49bc73455648e93d5391a2",
   "verifierAddress": "0x397A5f7f3dBd538f23DE225B51f532c34448dA9B"
 }

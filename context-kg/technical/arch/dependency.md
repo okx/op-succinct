@@ -60,10 +60,10 @@ description: "Crate dependency map, storage, and external services for op-succin
 | Service | SDK/Client | Purpose |
 |---------|-----------|---------|
 | SP1 v6.10.0 (Hypercube) | `sp1-sdk`, `sp1-prover`, … (sp1-*/slop-* patched to `okx/sp1@514492ef`; guest-only `sp1-lib`/`sp1-zkvm` from crates.io 6.10.0) | zkVM prover engine |
-| Kona (okx/optimism f3c48c1d; upstream op-succinct v4.10.0 targets kona-client/v1.8.0) | `kona-driver`, `kona-executor`, `kona-preimage`, `kona-derive`, `kona-proof`, `kona-genesis` (all from okx/optimism rev f3c48c1d) | Full-node execution, derivation, output-root computation |
+| Kona (okx/optimism fe438fe8 = X Layer main + upstream f3c48c1d, carries gasless + TxBlacklist/force-tx execution; upstream op-succinct v4.10.0 targets kona-client/v1.8.0) | `kona-driver`, `kona-executor`, `kona-preimage`, `kona-derive`, `kona-proof`, `kona-genesis` (all from okx/optimism rev fe438fe8) | Full-node execution, derivation, output-root computation |
 | Hokulea v1.4.3 (upstream) | `hokulea-eigenda`, `hokulea-host-bin`, `hokulea-proof`, `hokulea-compute-proof`, canoe-sp1-cc-* | EigenDA commitment verification, KZG proofs (workspace members commented out — not compiled) |
 | Alloy =2.5.0 / alloy-primitives 1.7.3 | `alloy-provider`, `alloy-signer-*`, `alloy-rpc-types-*`, `alloy-consensus`, `alloy-contract` | Ethereum RPC + contract ABI |
-| Op-Alloy (okx/optimism rev f3c48c1d) | `op-alloy-consensus`, `op-alloy-network`, `op-alloy-rpc-types*` | OP Stack types |
+| Op-Alloy (okx/optimism rev fe438fe8) | `op-alloy-consensus`, `op-alloy-network`, `op-alloy-rpc-types*` | OP Stack types |
 | Revm 43.0.3 / revm-precompile 43.0.3 / alloy-evm 0.39.0 / op-revm 20.0.0 (okx/optimism fork) | `revm`, `revm-precompile`, `op-revm`, `alloy-op-evm` | EVM execution; precompile error model uses `PrecompileHalt` + status-based classification |
 | Google Cloud KMS | `alloy-signer-gcp`, `gcloud-sdk` | HSM-backed transaction signing |
 | Web3Signer | HTTP / `alloy` | External remote signer protocol |

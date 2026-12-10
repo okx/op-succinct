@@ -93,25 +93,25 @@ tempfile = "3.10.1"
 vergen = "=9.0.4"
 vergen-git2 = "=1.0.5"
 
-kona-mpt = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
-kona-derive = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
-kona-driver = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
-kona-preimage = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", features = [
+kona-mpt = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
+kona-derive = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282", default-features = false }
+kona-driver = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
+kona-preimage = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282", features = [
     "rkyv",
     "serde",
 ] }
-kona-executor = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
-kona-proof = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+kona-executor = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
+kona-proof = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
 
-kona-client = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
-kona-host = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
-kona-providers-alloy = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+kona-client = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
+kona-host = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
+kona-providers-alloy = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
 # Note: kona-rpc is NOT included to avoid rollup-boost -> reth-optimism-primitives dependency
 # which causes alloy version conflicts. RPC types are defined locally in
 # utils/host/src/rpc_types.rs instead.
-kona-protocol = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
-kona-registry = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
-kona-genesis = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
+kona-protocol = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282", default-features = false }
+kona-registry = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282", default-features = false }
+kona-genesis = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282", default-features = false }
 
 # hokulea (EigenDA DA backend) — not used by XLayer; excluded from workspace
 
@@ -133,7 +133,7 @@ op-succinct-signer-gcp-utils = { path = "utils/signer-gcp" }
 op-succinct-range-utils = { path = "programs/range/utils" }
 op-succinct-bindings = { path = "bindings" }
 
-# Alloy (Network) — exact-pinned to the alloy 2.5.0 resolved by okx/optimism f3c48c1d
+# Alloy (Network) — exact-pinned to the alloy 2.5.0 resolved by okx/optimism fe438fe8 (XLayer merge of upstream f3c48c1d; same versions)
 alloy-signer-local = { version = "=2.5.0" }
 alloy-provider = { version = "=2.5.0" }
 alloy-transport = { version = "=2.5.0" }
@@ -175,17 +175,17 @@ alloy-sol-types = { version = "1.6.1", default-features = false }
 alloy-sol-macro = { version = "1.6.1", default-features = false }
 alloy-chains = { version = "0.2.30", default-features = false }
 
-# OP Alloy from the same okx/optimism revision as Kona (f3c48c1d).
-op-alloy-consensus = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
-op-alloy-rpc-types = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
-op-alloy-rpc-types-engine = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
-op-alloy-network = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
+# OP Alloy from the same okx/optimism revision as Kona (fe438fe8: X Layer main + upstream f3c48c1d, okx/optimism MR !79 head — carries the XLayer gasless and TxBlacklist/force-tx execution rules the range program must apply).
+op-alloy-consensus = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282", default-features = false }
+op-alloy-rpc-types = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282", default-features = false }
+op-alloy-rpc-types-engine = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282", default-features = false }
+op-alloy-network = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282", default-features = false }
 
 # Execution
 alloy-evm = { version = "0.39.0", default-features = false }
-alloy-op-evm = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
+alloy-op-evm = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282", default-features = false }
 # Use kzg-rs and substrate-bn for the zkVM.
-# Versions aligned with okx/optimism f3c48c1d (revm 43 / revm-precompile 43;
+# Versions aligned with okx/optimism fe438fe8 (= upstream f3c48c1d versions) (revm 43 / revm-precompile 43;
 # upstream v4.10.0 pins revm 42 for kona-client/v1.8.0).
 revm = { version = "43.0.3", default-features = false, features = [
     "bn",
@@ -194,7 +194,7 @@ revm-precompile = { version = "43.0.3", default-features = false }
 # op-revm from the okx/optimism monorepo to match Kona (alloy-op-evm + kona
 # pull this git op-revm; the crates.io op-revm is a distinct type and causes
 # OpSpecId/OpHaltReason/OpEvm mismatches against the kona executor).
-op-revm = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
+op-revm = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282", default-features = false }
 
 # SP1 v6.10.0 (Hypercube). All sp1-*/slop-* crates are redirected to the okx/sp1
 # gateway-proxy fork in [patch.crates-io] below.
@@ -307,14 +307,14 @@ slop-whir = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92
 
 # Redirect crates.io op-alloy / alloy-op-evm / op-revm to the okx/optimism monorepo
 # so all kona path-deps resolve to the same versions.
-op-alloy-consensus = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
-op-alloy-network = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
-op-alloy-rpc-types = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
-op-alloy-rpc-types-engine = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
-op-alloy-provider = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
-alloy-op-evm = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
-alloy-op-hardforks = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
-op-alloy = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+op-alloy-consensus = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
+op-alloy-network = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
+op-alloy-rpc-types = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
+op-alloy-rpc-types-engine = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
+op-alloy-provider = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
+alloy-op-evm = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
+alloy-op-hardforks = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
+op-alloy = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
 # op-revm must also be patched to git so the whole graph uses the okx/optimism op-revm
 # (otherwise OpSpecId/OpEvm type mismatches against the kona executor).
-op-revm = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+op-revm = { git = "https://github.com/okx/optimism", rev = "fe438fe8b4a7d893edcfcb1ceb0a09b6b525c282" }
