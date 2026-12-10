@@ -79,6 +79,11 @@ pub struct ProposerConfig {
     /// Optional path to backup file for persisting proposer state across restarts.
     pub backup_path: Option<PathBuf>,
 
+    /// Number of L1 blocks behind `latest` to pin reads during sync cycles.
+    /// Provides a safety margin for load-balanced RPCs where backends may lag.
+    /// Default: 0 (use latest).
+    pub sync_l1_confirmations: u64,
+
     /// Maximum time (in seconds) to wait for an L1 transaction submitted by the proposer to
     /// reach the required number of confirmations before the watcher gives up. Setting this
     /// too low risks declaring "confirmation timeout" on transactions that actually land on
@@ -165,6 +170,9 @@ impl ProposerConfig {
                 .parse()?,
             proof_provider: ProofProviderConfig::from_env()?,
             backup_path: env::var("BACKUP_PATH").ok().map(PathBuf::from),
+            sync_l1_confirmations: env::var("SYNC_L1_CONFIRMATIONS")
+                .unwrap_or("0".to_string())
+                .parse()?,
             tx_confirmation_timeout: env::var("TX_CONFIRMATION_TIMEOUT")
                 .unwrap_or("60".to_string())
                 .parse()?,
@@ -213,7 +221,9 @@ impl ProposerConfig {
             max_price_per_pgu = self.proof_provider.max_price_per_pgu,
             min_auction_period = self.proof_provider.min_auction_period,
             whitelist = ?self.proof_provider.whitelist,
+            private_stdin = self.proof_provider.private_stdin,
             backup_path = ?self.backup_path,
+            sync_l1_confirmations = self.sync_l1_confirmations,
             tx_confirmation_timeout = self.tx_confirmation_timeout,
             enable_host_verification = self.enable_host_verification,
             host_verification_chunk_size = self.host_verification_chunk_size,
@@ -266,6 +276,9 @@ pub struct ProofProviderConfig {
 
     /// The list of prover addresses that are allowed to bid on proof requests.
     pub whitelist: Option<Vec<Address>>,
+
+    /// Whether SP1 network proof requests should use private stdin.
+    pub private_stdin: bool,
 }
 
 impl ProofProviderConfig {
@@ -312,6 +325,7 @@ impl ProofProviderConfig {
                 .unwrap_or("1".to_string())
                 .parse()?,
             whitelist: parse_whitelist(&env::var("WHITELIST").unwrap_or("".to_string()))?,
+            private_stdin: env::var("PRIVATE_STDIN").unwrap_or("false".to_string()).parse()?,
         })
     }
 }
@@ -319,7 +333,6 @@ impl ProofProviderConfig {
 #[derive(Debug, Clone)]
 pub struct ChallengerConfig {
     pub l1_rpc: Url,
-    pub l2_rpc: Url,
 
     /// The address of the AnchorStateRegistry contract.
     pub anchor_state_registry_address: Address,
@@ -340,6 +353,10 @@ pub struct ChallengerConfig {
     /// Set to >0.0 for testing defense mechanisms.
     pub malicious_challenge_percentage: f64,
 
+    /// Number of L1 blocks behind `latest` used for pinned challenger state reads.
+    /// Default: 0 (pin the latest block observed at the start of the cycle).
+    pub sync_l1_confirmations: u64,
+
     /// Maximum time (in seconds) to wait for an L1 transaction submitted by the challenger to
     /// reach the required number of confirmations before the watcher gives up. Setting this
     /// too low risks declaring "confirmation timeout" on transactions that actually land on
@@ -353,7 +370,6 @@ impl ChallengerConfig {
     pub fn from_env() -> Result<Self> {
         Ok(Self {
             l1_rpc: env::var("L1_RPC")?.parse().expect("L1_RPC not set"),
-            l2_rpc: env::var("L2_RPC")?.parse().expect("L2_RPC not set"),
             anchor_state_registry_address: env::var("ANCHOR_STATE_REGISTRY_ADDRESS")?
                 .parse()
                 .expect("ANCHOR_STATE_REGISTRY_ADDRESS not set"),
@@ -366,6 +382,9 @@ impl ChallengerConfig {
             malicious_challenge_percentage: env::var("MALICIOUS_CHALLENGE_PERCENTAGE")
                 .unwrap_or("0.0".to_string())
                 .parse()?,
+            sync_l1_confirmations: env::var("SYNC_L1_CONFIRMATIONS")
+                .unwrap_or("0".to_string())
+                .parse()?,
             tx_confirmation_timeout: env::var("TX_CONFIRMATION_TIMEOUT")
                 .unwrap_or("60".to_string())
                 .parse()?,
@@ -376,15 +395,41 @@ impl ChallengerConfig {
     pub fn log(&self) {
         tracing::info!(
             l1_rpc = %self.l1_rpc,
-            l2_rpc = %self.l2_rpc,
             anchor_state_registry_address = %self.anchor_state_registry_address,
             factory_address = %self.factory_address,
             game_type = self.game_type,
             fetch_interval = self.fetch_interval,
             metrics_port = self.metrics_port,
             malicious_challenge_percentage = self.malicious_challenge_percentage,
+            sync_l1_confirmations = self.sync_l1_confirmations,
             tx_confirmation_timeout = self.tx_confirmation_timeout,
             "Challenger configuration loaded"
+        );
+    }
+}
+
+/// RPC configuration owned by the OP Stack claim-validation backend.
+#[derive(Debug, Clone)]
+pub struct OPStackGameValidatorConfig {
+    pub l2_rpc: Url,
+    /// The RPC URL of the single op-node paired with `l2_rpc`.
+    pub l2_node_rpc: Url,
+}
+
+impl OPStackGameValidatorConfig {
+    pub fn from_env() -> Result<Self> {
+        Ok(Self {
+            l2_rpc: env::var("L2_RPC")?.parse().expect("L2_RPC not set"),
+            l2_node_rpc: env::var("L2_NODE_RPC")?.parse().expect("L2_NODE_RPC not set"),
+        })
+    }
+
+    /// Log the OP Stack validator configuration using structured tracing fields.
+    pub fn log(&self) {
+        tracing::info!(
+            l2_rpc = %self.l2_rpc,
+            l2_node_rpc = %self.l2_node_rpc,
+            "OP Stack game validator configuration loaded"
         );
     }
 }
@@ -398,6 +443,14 @@ pub struct FaultDisputeGameConfig {
     pub challenger_addresses: Vec<String>,
     pub challenger_bond_wei: u64,
     pub dispute_game_finality_delay_seconds: u64,
+    /// Optional existing AnchorStateRegistry address. If provided (non-zero), the deployment
+    /// script will use this existing ASR instead of deploying a new one. Useful when integrating
+    /// with an existing OptimismPortal2 deployment that already references a specific ASR.
+    pub existing_anchor_state_registry: String,
+    /// Optional existing DisputeGameFactory address. If provided (non-zero), the deployment
+    /// script will register game type 42 in this existing factory instead of creating a new one.
+    /// Useful when integrating with an existing OptimismPortal2 that already uses a specific DGF.
+    pub existing_dispute_game_factory_proxy: String,
     pub fallback_timeout_fp_secs: u64,
     pub game_type: u32,
     pub initial_bond_wei: u64,

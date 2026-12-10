@@ -1,5 +1,6 @@
 //! Common test environment setup utilities.
 use std::{
+    path::PathBuf,
     str::FromStr,
     sync::{Arc, OnceLock},
     time::Duration,
@@ -21,7 +22,7 @@ use op_succinct_bindings::{
         self, OPSuccinctFaultDisputeGameInstance,
     },
 };
-use op_succinct_client_utils::{boot::hash_rollup_config, types::u32_to_u8};
+use op_succinct_client_utils::boot::hash_rollup_config;
 use op_succinct_elfs::AGGREGATION_ELF;
 use op_succinct_host_utils::{
     fetcher::{get_rpcs_from_env, OPSuccinctDataFetcher, RPCConfig},
@@ -43,7 +44,8 @@ use tracing_subscriber::{filter::Targets, fmt, prelude::*, util::SubscriberInitE
 use crate::common::{
     constants::*,
     contracts::{deploy_mock_permissioned_game, send_contract_transaction},
-    new_challenger, new_proposer, start_challenger, start_proposer, warp_time, ANVIL,
+    new_challenger, new_proposer, new_proposer_with_confirmations, start_challenger,
+    start_proposer, warp_time, ANVIL,
 };
 
 use super::{
@@ -89,20 +91,27 @@ impl Drop for TestEnvironment {
 /// Returns (aggregation_vkey, range_vkey_commitment) as B256 values.
 /// Uses the same computation as `proposer.rs` and `config_common.rs`.
 pub async fn compute_vkeys() -> anyhow::Result<(B256, B256)> {
-    let prover = ProverClient::builder().cpu().build().await;
+    // Embedded ELFs and their key encoding are fixed for this test binary.
+    static VKEYS: tokio::sync::OnceCell<(B256, B256)> = tokio::sync::OnceCell::const_new();
+    let vkeys = VKEYS
+        .get_or_try_init(|| async {
+            let prover = ProverClient::builder().cpu().build().await;
 
-    let agg_pk = prover.setup(Elf::Static(AGGREGATION_ELF)).await?;
-    let agg_vk = agg_pk.verifying_key();
-    let aggregation_vkey = {
-        let hex_str = agg_vk.bytes32();
-        B256::from_slice(&hex::decode(hex_str.trim_start_matches("0x")).unwrap())
-    };
+            let agg_pk = prover.setup(Elf::Static(AGGREGATION_ELF)).await?;
+            let agg_vk = agg_pk.verifying_key();
+            let aggregation_vkey = {
+                let hex_str = agg_vk.bytes32();
+                B256::from_slice(&hex::decode(hex_str.trim_start_matches("0x")).unwrap())
+            };
 
-    let range_pk = prover.setup(Elf::Static(get_range_elf_embedded())).await?;
-    let range_vk = range_pk.verifying_key();
-    let range_vkey_commitment = B256::from(u32_to_u8(range_vk.hash_u32()));
+            let range_pk = prover.setup(Elf::Static(get_range_elf_embedded())).await?;
+            let range_vk = range_pk.verifying_key();
+            let range_vkey_commitment = B256::from(range_vk.hash_bytes());
 
-    Ok((aggregation_vkey, range_vkey_commitment))
+            Ok::<_, anyhow::Error>((aggregation_vkey, range_vkey_commitment))
+        })
+        .await?;
+    Ok(*vkeys)
 }
 
 /// The test configuration, used for integration tests.
@@ -118,6 +127,9 @@ pub fn test_config(
         challenger_addresses: vec![CHALLENGER_ADDRESS.to_string()],
         challenger_bond_wei: CHALLENGER_BOND.to::<u64>(),
         dispute_game_finality_delay_seconds: DISPUTE_GAME_FINALITY_DELAY_SECONDS,
+        // Integration tests deploy their own contracts, so these are not needed.
+        existing_anchor_state_registry: Address::ZERO.to_string(),
+        existing_dispute_game_factory_proxy: Address::ZERO.to_string(),
         fallback_timeout_fp_secs: FALLBACK_TIMEOUT.to::<u64>(),
         game_type: TEST_GAME_TYPE,
         initial_bond_wei: INIT_BOND.to::<u64>(),
@@ -260,6 +272,23 @@ impl TestEnvironment {
             &self.deployed.factory,
             self.game_type,
             None,
+        )
+        .await
+    }
+
+    pub async fn new_proposer_with_options(
+        &self,
+        backup_path: Option<PathBuf>,
+        sync_l1_confirmations: u64,
+    ) -> Result<OPSuccinctProposer<fault_proof::L1Provider, impl OPSuccinctHost + Clone>> {
+        new_proposer_with_confirmations(
+            &self.rpc_config,
+            self.private_keys.proposer,
+            &self.deployed.anchor_state_registry,
+            &self.deployed.factory,
+            self.game_type,
+            backup_path,
+            sync_l1_confirmations,
         )
         .await
     }
@@ -507,8 +536,19 @@ impl TestEnvironment {
         parent_id: u32,
         init_bond: Uint<256, 4>,
     ) -> Result<TransactionReceipt> {
+        self.create_game_with_l2_block_number(root_claim, U256::from(block), parent_id, init_bond)
+            .await
+    }
+
+    pub async fn create_game_with_l2_block_number(
+        &self,
+        root_claim: FixedBytes<32>,
+        l2_block_number: U256,
+        parent_id: u32,
+        init_bond: Uint<256, 4>,
+    ) -> Result<TransactionReceipt> {
         let factory = self.factory()?;
-        let extra_data = (U256::from(block), parent_id).abi_encode_packed();
+        let extra_data = (l2_block_number, parent_id).abi_encode_packed();
         let receipt = factory
             .create(self.game_type, root_claim, extra_data.into())
             .value(init_bond)
@@ -541,6 +581,18 @@ impl TestEnvironment {
             .get_receipt()
             .await?;
         Ok(receipt)
+    }
+
+    pub async fn close_game(&self, game_address: Address) -> Result<TransactionReceipt> {
+        let game = self.fault_dispute_game(game_address).await?;
+        let receipt =
+            game.closeGame().send().await?.with_required_confirmations(1).get_receipt().await?;
+        Ok(receipt)
+    }
+
+    pub async fn get_bond_distribution_mode(&self, game_address: Address) -> Result<u8> {
+        let game = self.fault_dispute_game(game_address).await?;
+        Ok(game.bondDistributionMode().call().await?)
     }
 
     pub async fn get_credit(&self, game_address: Address, recipient: Address) -> Result<U256> {

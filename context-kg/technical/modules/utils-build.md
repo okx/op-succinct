@@ -6,7 +6,7 @@ description: "SP1 ELF build helpers — currently most build_program calls are c
 
 ## Responsibilities
 - Provide `sp1_build::build_program_with_args` invocations for the range / aggregation programs.
-- Today: all entry points are commented out. ELF compilation happens **externally** via Docker (`tag v6.1.0`).
+- Today: all entry points are commented out. ELF compilation happens **externally** via Docker (`tag v6.10.0`).
 
 ## NOT Responsible For
 - Running proofs.

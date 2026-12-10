@@ -30,6 +30,8 @@ impl Crypto for CustomCrypto {
         let proof =
             Bytes48::from_slice(proof).map_err(|_| PrecompileHalt::BlobVerifyKzgProofFailed)?;
 
+        // kzg-rs returns `Ok(false)` for a well-formed but INVALID proof; that must be
+        // rejected, not discarded (GHSA-pq4w-5vv8-gxhr / #924). Only `Ok(true)` passes.
         match KzgProof::verify_kzg_proof(&commitment, &z, &y, &proof, &self.kzg_settings) {
             Ok(true) => Ok(()),
             Ok(false) | Err(_) => Err(PrecompileHalt::BlobVerifyKzgProofFailed),

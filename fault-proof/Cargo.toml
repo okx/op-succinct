@@ -3,6 +3,7 @@ name = "op-succinct-fp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -66,6 +67,7 @@ tokio.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 tracing.workspace = true
 hex.workspace = true
+metrics.workspace = true
 strum = { workspace = true, features = ["derive"] }
 strum_macros.workspace = true
 tikv-jemallocator = "0.6.0"
@@ -74,8 +76,11 @@ tempfile = "3"
 [dev-dependencies]
 alloy-signer-local.workspace = true
 alloy-node-bindings.workspace = true
+alloy-json-rpc = "2.1.0"
+tower = "0.5.3"
 alloy.workspace = true
 op-succinct-bindings.workspace = true
+metrics-exporter-prometheus.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 alloy-rpc-types-trace.workspace = true
@@ -84,7 +89,7 @@ which = "4.4"
 
 [features]
 default = ["ethereum"]
-# celestia/eigenda excluded (DA backends not used by XLayer)
+# altda/celestia/eigenda excluded (DA backends not used by XLayer)
 ethereum = ["op-succinct-proof-utils/ethereum"]
 integration = []
 # Enable the real KMS provider in op-succinct-config-kms (production: proposer, challenger).

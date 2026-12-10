@@ -26,7 +26,7 @@ description: "Highest-authority rules for op-succinct — all Skills defer to th
 
 ## Dependency Constraints
 
-[Rule] `Cargo.toml` (workspace `[patch.crates-io]`): sp1-* and slop-* crates must be patched to `github.com/okx/sp1#feat/gateway-proxy-v6.1.0`. — Reason: cluster proxy auth requires the OKX fork; removing the patch breaks production cluster access.
+[Rule] `Cargo.toml` (workspace `[patch.crates-io]`): sp1-* and slop-* crates must be patched to `github.com/okx/sp1@514492ef (branch xl/upstream-merge/sp1-v6.10.0, SP1 v6.10.0 + gateway patch)`. — Reason: cluster proxy auth requires the OKX fork; removing the patch breaks production cluster access.
 
 [Rule] `utils/host/Cargo.toml`: must NOT add `kona-rpc`. — Reason: triggers `reth-optimism-primitives` → alloy version conflict with hokulea v1.1.4; RPC types are defined locally in `utils/host/src/rpc_types.rs` instead.
 

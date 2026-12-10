@@ -1,13 +1,14 @@
 //! [`PrecompileProvider`] for FPVM-accelerated OP Stack precompiles.
 
 use alloc::string::String;
-use alloy_primitives::{map::AddressSet, Address};
+use alloy_primitives::Address;
 use op_revm::{precompiles::OpPrecompiles, OpSpecId};
 use revm::{
     context::{Cfg, ContextTr},
     context_interface::JournalTr,
     handler::{precompile_output_to_interpreter_result, EthPrecompiles, PrecompileProvider},
     interpreter::{CallInput, CallInputs, InterpreterResult},
+    primitives::AddressSet,
 };
 #[cfg(any(test, target_os = "zkvm"))]
 use revm_precompile::PrecompileId;
@@ -98,10 +99,10 @@ where
     }
 
     // NOTE: This `run` mirrors the canonical `EthPrecompiles::run` in
-    // revm-handler v15.0.0 / op-revm v15.0.0, with cycle-tracker prints
+    // revm-handler v42.0.1 / op-revm v20.0.0, with cycle-tracker prints
     // wrapped around `precompile.execute()` for the zkVM target. Keep the
     // body in sync when bumping revm-handler / op-revm — see
-    // https://github.com/bluealloy/revm/blob/9bc0c04fda0891e0e8d2e2a6dfd0af81c2af18c4/crates/handler/src/precompile_provider.rs#L99-L160
+    // https://github.com/bluealloy/revm/blob/main/crates/handler/src/precompile_provider.rs
     #[inline]
     fn run(
         &mut self,
@@ -152,23 +153,20 @@ where
             exec_result
         };
 
-        // Only fatal precompile errors come back as `Err`; non-fatal halts
-        // (OOG, invalid input) are carried inside the output's `status`.
+        // Only `PrecompileError::{Fatal, FatalAny}` come back as `Err`; all
+        // non-fatal halts (OOG, invalid input) are carried inside the
+        // `PrecompileOutput`'s `status` and mapped below.
         let output = exec_result.map_err(|e| e.to_string())?;
 
-        // Persist a top-level (depth == 1) non-OOG halt message into the local
-        // context so it surfaces as the call's output — matches canonical op-revm.
-        if let Some(halt) = output.status.halt_reason() {
-            if !halt.is_oog() && context.journal().depth() == 1 {
-                context.local_mut().set_precompile_error_context(halt.to_string());
+        // If this is a top-level precompile call (depth == 1), persist the
+        // halt message into the local context so it can be returned as output
+        // in the final result. Only do this for non-OOG halts.
+        if let Some(halt_reason) = output.halt_reason() {
+            if !halt_reason.is_oog() && context.journal().depth() == 1 {
+                context.local_mut().set_precompile_error_context(halt_reason.to_string());
             }
         }
 
-        // Map PrecompileOutput -> InterpreterResult via the canonical revm
-        // helper: it spends all gas on halt/error and records regular cost on
-        // success/revert. Reusing it (rather than hand-rolling the mapping) keeps
-        // gas accounting in lockstep with op-revm — the previous inlined version
-        // left gas unspent on error, so ZKVM results diverged from canonical.
         let result = precompile_output_to_interpreter_result(output, inputs.gas_limit);
         Ok(Some(result))
     }
@@ -212,8 +210,8 @@ mod tests {
         OpSpecId::HOLOCENE,
         OpSpecId::ISTHMUS,
         OpSpecId::JOVIAN,
-        OpSpecId::INTEROP,
         OpSpecId::KARST,
+        OpSpecId::LAGOON,
     ];
 
     // Compile-time guard: a new `OpSpecId` variant must be added to
@@ -232,8 +230,8 @@ mod tests {
             OpSpecId::HOLOCENE |
             OpSpecId::ISTHMUS |
             OpSpecId::JOVIAN |
-            OpSpecId::INTEROP |
-            OpSpecId::KARST => {}
+            OpSpecId::KARST |
+            OpSpecId::LAGOON => {}
         }
     }
 
@@ -243,6 +241,8 @@ mod tests {
         CallInputs {
             input: CallInput::Bytes(input),
             gas_limit,
+            reservoir: 0,
+            charged_new_account_state_gas: false,
             bytecode_address: address,
             target_address: Address::ZERO, // Simulates DELEGATECALL context
             caller: Address::ZERO,
@@ -250,9 +250,7 @@ mod tests {
             scheme: CallScheme::Call,
             is_static: false,
             return_memory_offset: 0..0,
-            reservoir: 0,
             known_bytecode: (B256::ZERO, Bytecode::default()),
-            charged_new_account_state_gas: false,
         }
     }
 
@@ -381,6 +379,8 @@ mod tests {
         let call_inputs = CallInputs {
             input: CallInput::SharedBuffer(0..0),
             gas_limit: u64::MAX,
+            reservoir: 0,
+            charged_new_account_state_gas: false,
             bytecode_address: sha256_addr,
             target_address: Address::ZERO,
             caller: Address::ZERO,
@@ -388,9 +388,7 @@ mod tests {
             scheme: CallScheme::Call,
             is_static: false,
             return_memory_offset: 0..0,
-            reservoir: 0,
             known_bytecode: (B256::ZERO, Bytecode::default()),
-            charged_new_account_state_gas: false,
         };
 
         let result = precompiles.run(&mut ctx, &call_inputs).unwrap();
@@ -512,18 +510,12 @@ mod tests {
             let op_precompiles = OpPrecompiles::new_with_spec(spec);
             let zkvm_precompiles = OpZkvmPrecompiles::new_with_spec(spec);
 
-            let op_addresses: Vec<_> =
-                <OpPrecompiles as PrecompileProvider<TestContext>>::warm_addresses(&op_precompiles)
-                    .iter()
-                    .copied()
-                    .collect();
-            let zkvm_addresses: Vec<_> =
+            let op_addresses =
+                <OpPrecompiles as PrecompileProvider<TestContext>>::warm_addresses(&op_precompiles);
+            let zkvm_addresses =
                 <OpZkvmPrecompiles as PrecompileProvider<TestContext>>::warm_addresses(
                     &zkvm_precompiles,
-                )
-                .iter()
-                .copied()
-                .collect();
+                );
 
             assert_eq!(
                 zkvm_addresses.len(),
@@ -531,7 +523,7 @@ mod tests {
                 "ZKVM and canonical OP precompile counts must match for {spec:?}",
             );
 
-            for address in &op_addresses {
+            for address in op_addresses {
                 assert!(
                     <OpZkvmPrecompiles as PrecompileProvider<TestContext>>::contains(
                         &zkvm_precompiles,
@@ -541,7 +533,7 @@ mod tests {
                 );
             }
 
-            for address in &zkvm_addresses {
+            for address in zkvm_addresses {
                 assert!(
                     <OpPrecompiles as PrecompileProvider<TestContext>>::contains(
                         &op_precompiles,
@@ -602,7 +594,7 @@ mod tests {
 
     #[test]
     fn test_jovian_family_uses_canonical_bn254_pairing_limits() {
-        for spec in [OpSpecId::JOVIAN, OpSpecId::INTEROP, OpSpecId::KARST] {
+        for spec in [OpSpecId::JOVIAN, OpSpecId::KARST, OpSpecId::LAGOON] {
             let oversized_pairing_input =
                 vec![0; oversized_aligned_pair_input_len(bn254_pair::JOVIAN_MAX_INPUT_SIZE)];
             let call_inputs =

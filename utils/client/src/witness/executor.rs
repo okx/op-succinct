@@ -8,7 +8,9 @@ use kona_derive::{
     BlobProvider, ChainProvider, DataAvailabilityProvider, L2ChainProvider, Pipeline,
     SignalReceiver,
 };
-use kona_driver::{Driver, DriverPipeline, PipelineCursor};
+#[cfg(target_os = "zkvm")]
+use kona_driver::DriverPhase;
+use kona_driver::{Driver, DriverMetrics, DriverPipeline, PipelineCursor};
 use kona_executor::TrieDBProvider;
 use kona_genesis::{L1ChainConfig, RollupConfig};
 use kona_preimage::CommsClient;
@@ -23,9 +25,23 @@ use spin::RwLock;
 use tracing::info;
 
 use crate::{
-    client::{advance_to_target, fetch_safe_head_hash},
+    client::fetch_safe_head_hash,
     precompiles::{CustomCrypto, ZkvmOpEvmFactory},
 };
+
+struct CycleTrackingMetrics;
+
+impl DriverMetrics for CycleTrackingMetrics {
+    #[cfg(target_os = "zkvm")]
+    fn phase_start(&self, phase: DriverPhase) {
+        println!("cycle-tracker-report-start: {}", phase.as_str());
+    }
+
+    #[cfg(target_os = "zkvm")]
+    fn phase_end(&self, phase: DriverPhase) {
+        println!("cycle-tracker-report-end: {}", phase.as_str());
+    }
+}
 
 // Gets the inputs for constructing the derivation pipeline.
 pub async fn get_inputs_for_pipeline<O>(
@@ -136,6 +152,9 @@ pub trait WitnessExecutor {
             rollup_config.as_ref(),
             l2_provider.clone(),
             l2_provider,
+            // `KonaExecutor`/`OpBlockExecutorFactory` only implement `BlockExecutorFactory`
+            // for EVM factories wrapped in `PostExecEvmFactoryAdapter`, so wrap the custom
+            // zkVM factory here.
             PostExecEvmFactoryAdapter::new(ZkvmOpEvmFactory::new()),
             OpAlloyReceiptBuilder::default(),
             None,
@@ -144,15 +163,15 @@ pub trait WitnessExecutor {
         // Run the derivation pipeline until we are able to produce the output root of the claimed
         // L2 block.
 
-        // Use custom advance to target with cycle tracking.
         #[cfg(target_os = "zkvm")]
         println!("cycle-tracker-report-start: block-execution-and-derivation");
-        let (safe_head, output_root) = advance_to_target(
-            &mut driver,
-            rollup_config.as_ref(),
-            Some(boot.claimed_l2_block_number),
-        )
-        .await?;
+        let (safe_head, output_root) = driver
+            .advance_to_target_with_metrics(
+                rollup_config.as_ref(),
+                Some(boot.claimed_l2_block_number),
+                &CycleTrackingMetrics,
+            )
+            .await?;
         #[cfg(target_os = "zkvm")]
         println!("cycle-tracker-report-end: block-execution-and-derivation");
 
@@ -169,6 +188,15 @@ pub trait WitnessExecutor {
         ));
         }
 
+        // Bind the committed l2BlockNumber to the actual derived safe-head number. Without this
+        // check, a non-interop EndOfSource that triggers the silent target downgrade in
+        // Kona's advance_to_target can let an adversarial witness commit (l2PostRoot,
+        // l2BlockNumber) pairs that refer to different L2 blocks. See GHSA-5jh4-3p33-85xc.
+        ensure_derived_block_matches_claim(
+            safe_head.block_info.number,
+            boot.claimed_l2_block_number,
+        )?;
+
         info!(
             target: "client",
             "Successfully validated L2 block #{number} with output root {output_root}",
@@ -183,5 +211,64 @@ pub trait WitnessExecutor {
         }
 
         Ok(boot_clone)
+    }
+}
+
+/// Ensures the derived L2 safe-head block number matches the boot's claimed L2 block number.
+///
+/// This is the postcondition that closes GHSA-5jh4-3p33-85xc: a non-interop `EndOfSource` inside
+/// Kona's `advance_to_target` silently downgrades the local target to the current safe head, so a
+/// successful return does not by itself prove the requested target was reached.
+fn ensure_derived_block_matches_claim(
+    safe_head_number: u64,
+    claimed_block_number: u64,
+) -> Result<()> {
+    if safe_head_number != claimed_block_number {
+        return Err(anyhow!(
+            "Derived safe head L2 block #{derived} does not match claimed L2 block number #{claimed}",
+            derived = safe_head_number,
+            claimed = claimed_block_number,
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ensure_derived_block_matches_claim;
+    use kona_driver::DriverPhase;
+
+    #[test]
+    fn driver_phase_names_match_cycle_report_keys() {
+        assert_eq!(DriverPhase::PayloadDerivation.as_str(), "payload-derivation");
+        assert_eq!(DriverPhase::BlockExecution.as_str(), "block-execution");
+    }
+
+    #[test]
+    fn returns_ok_when_derived_equals_claimed() {
+        assert!(ensure_derived_block_matches_claim(0, 0).is_ok());
+        assert!(ensure_derived_block_matches_claim(123_456, 123_456).is_ok());
+        assert!(ensure_derived_block_matches_claim(u64::MAX, u64::MAX).is_ok());
+    }
+
+    #[test]
+    fn returns_err_with_both_numbers_when_derived_below_claimed() {
+        let err = ensure_derived_block_matches_claim(50, 100).expect_err("expected mismatch error");
+        let msg = err.to_string();
+        assert!(msg.contains("#50"), "missing derived block number in: {msg}");
+        assert!(msg.contains("#100"), "missing claimed block number in: {msg}");
+        assert!(
+            msg.contains("Derived safe head") && msg.contains("claimed L2 block number"),
+            "missing expected labels in: {msg}",
+        );
+    }
+
+    #[test]
+    fn returns_err_with_both_numbers_when_derived_above_claimed() {
+        let err =
+            ensure_derived_block_matches_claim(150, 100).expect_err("expected mismatch error");
+        let msg = err.to_string();
+        assert!(msg.contains("#150"));
+        assert!(msg.contains("#100"));
     }
 }

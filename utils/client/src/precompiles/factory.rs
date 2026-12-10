@@ -3,7 +3,10 @@
 use super::OpZkvmPrecompiles;
 use alloy_evm::{Database, EvmEnv, EvmFactory};
 use alloy_op_evm::{
-    post_exec::{PostExecEvmFactoryHooks, PostExecExecutedTx, PostExecTxContext, WarmingState},
+    post_exec::{
+        NullRefundPolicy, PostExecEvmFactoryHooks, PostExecExecutedTx, PostExecRefundInspector,
+        PostExecTxContext, RevertToCheckpointError,
+    },
     OpEvm, OpEvmContext, OpTx, OpTxError,
 };
 use op_revm::{L1BlockInfo, OpBuilder, OpHaltReason, OpSpecId, OpTransaction};
@@ -30,44 +33,8 @@ impl Default for ZkvmOpEvmFactory {
     }
 }
 
-/// Bridges `ZkvmOpEvmFactory` into the `PostExecEvmFactoryAdapter` path used by kona's
-/// `KonaExecutor`. Delegates to the `PostExecEvm` methods on the concrete `OpEvm`.
-impl PostExecEvmFactoryHooks for ZkvmOpEvmFactory {
-    fn begin_post_exec_tx<DB, I>(evm: &mut Self::Evm<DB, I>, ctx: PostExecTxContext)
-    where
-        DB: alloy_evm::Database,
-        I: revm::Inspector<Self::Context<DB>>,
-    {
-        evm.begin_post_exec_tx(ctx);
-    }
-
-    fn take_last_post_exec_tx_result<DB, I>(evm: &mut Self::Evm<DB, I>) -> PostExecExecutedTx
-    where
-        DB: alloy_evm::Database,
-        I: revm::Inspector<Self::Context<DB>>,
-    {
-        evm.take_last_post_exec_tx_result()
-    }
-
-    fn warming_state<DB, I>(evm: &Self::Evm<DB, I>) -> WarmingState
-    where
-        DB: alloy_evm::Database,
-        I: revm::Inspector<Self::Context<DB>>,
-    {
-        evm.warming_state()
-    }
-
-    fn seed_warming_state<DB, I>(evm: &mut Self::Evm<DB, I>, state: WarmingState)
-    where
-        DB: alloy_evm::Database,
-        I: revm::Inspector<Self::Context<DB>>,
-    {
-        evm.seed_warming_state(state);
-    }
-}
-
 impl EvmFactory for ZkvmOpEvmFactory {
-    type Evm<DB: Database, I: Inspector<OpEvmContext<DB>>> = OpEvm<DB, I, OpZkvmPrecompiles>;
+    type Evm<DB: Database, I: Inspector<OpEvmContext<DB>>> = OpEvm<DB, I, OpZkvmPrecompiles, OpTx>;
     type Context<DB: Database> = OpEvmContext<DB>;
     type Tx = OpTx;
     type Error<DBError: DBErrorMarker> = EVMError<DBError, OpTxError>;
@@ -96,7 +63,7 @@ impl EvmFactory for ZkvmOpEvmFactory {
         )
     }
 
-    fn create_evm_with_inspector<DB: Database, I: Inspector<OpEvmContext<DB>>>(
+    fn create_evm_with_inspector<DB: Database, I: Inspector<Self::Context<DB>>>(
         &self,
         db: DB,
         input: EvmEnv<OpSpecId>,
@@ -115,5 +82,49 @@ impl EvmFactory for ZkvmOpEvmFactory {
                 .with_precompiles(OpZkvmPrecompiles::new_with_spec(spec_id)),
             true,
         )
+    }
+}
+
+// Post-exec hooks for `ZkvmOpEvmFactory`, mirroring the canonical `OpEvmFactory`
+// impl in alloy-op-evm. `KonaExecutor`/`OpBlockExecutorFactory` require the EVM
+// factory to be wrapped in `PostExecEvmFactoryAdapter<F>`, which in turn requires
+// `F: PostExecEvmFactoryHooks`. The hooks delegate to the inherent post-exec
+// methods on the produced [`OpEvm`].
+impl PostExecEvmFactoryHooks for ZkvmOpEvmFactory {
+    type Checkpoint = <NullRefundPolicy as PostExecRefundInspector>::Checkpoint;
+
+    fn begin_post_exec_tx<DB, I>(evm: &mut Self::Evm<DB, I>, ctx: PostExecTxContext)
+    where
+        DB: Database,
+        I: Inspector<Self::Context<DB>>,
+    {
+        evm.begin_post_exec_tx(ctx);
+    }
+
+    fn take_last_post_exec_tx_result<DB, I>(evm: &mut Self::Evm<DB, I>) -> PostExecExecutedTx
+    where
+        DB: Database,
+        I: Inspector<Self::Context<DB>>,
+    {
+        evm.take_last_post_exec_tx_result()
+    }
+
+    fn refund_checkpoint<DB, I>(evm: &mut Self::Evm<DB, I>) -> Self::Checkpoint
+    where
+        DB: Database,
+        I: Inspector<Self::Context<DB>>,
+    {
+        evm.refund_checkpoint()
+    }
+
+    fn revert_refund_checkpoint<DB, I>(
+        evm: &mut Self::Evm<DB, I>,
+        checkpoint: Self::Checkpoint,
+    ) -> Result<(), RevertToCheckpointError>
+    where
+        DB: Database,
+        I: Inspector<Self::Context<DB>>,
+    {
+        evm.revert_refund_checkpoint(checkpoint)
     }
 }

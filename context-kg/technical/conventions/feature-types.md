@@ -27,7 +27,7 @@ description: "DA feature flags, ELF embedding, build patterns and compile-time d
 | Range (EigenDA) | `RANGE_ELF_EMBEDDED` (feature-gated) | EigenDA-DA range proof |
 | Aggregation | `AGGREGATION_ELF` | Combine multiple range proofs |
 
-[Rule] ELF compilation happens **externally** via `sp1_build::build_program_with_args` invoked in Docker (`tag v6.1.0`); `utils/build/src/lib.rs` programmatic build calls are commented out by default. Don't run `cargo prove build` from inside the workspace build script.
+[Rule] ELF compilation happens **externally** via `sp1_build::build_program_with_args` invoked in Docker (`tag v6.10.0`); `utils/build/src/lib.rs` programmatic build calls are commented out by default. Don't run `cargo prove build` from inside the workspace build script.
 
 ## SP1 Cluster vs Network Modes
 

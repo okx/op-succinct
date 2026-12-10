@@ -59,13 +59,12 @@ description: "Crate dependency map, storage, and external services for op-succin
 
 | Service | SDK/Client | Purpose |
 |---------|-----------|---------|
-| SP1 v6.1.0 (Hypercube) | `sp1-sdk`, `sp1-zkvm`, `sp1-lib`, `sp1-prover` (all patched to `okx/sp1#feat/gateway-proxy-v6.1.0`) | zkVM prover engine |
-| Kona v1.6.0 | `kona-driver`, `kona-executor`, `kona-preimage`, `kona-derive`, `kona-proof`, `kona-genesis` (all from okx/optimism rev bc7bb771) | Full-node execution, derivation, output-root computation |
-| Hana v1.6.0-mocha | `hana-host`, `hana-blobstream`, `hana-oracle` | Celestia blobstream oracle and blob validation (workspace members commented out — not compiled) |
-| Hokulea v1.1.7 | `hokulea-eigenda`, `hokulea-host-bin`, `hokulea-proof`, `hokulea-compute-proof`, canoe-sp1-cc-* | EigenDA commitment verification, KZG proofs (workspace members commented out — not compiled) |
-| Alloy v2.0.0 / alloy-primitives 1.6.0 | `alloy-provider`, `alloy-signer-*`, `alloy-rpc-types-*`, `alloy-consensus`, `alloy-contract` | Ethereum RPC + contract ABI |
-| Op-Alloy (okx/optimism rev bc7bb771) | `op-alloy-consensus`, `op-alloy-network`, `op-alloy-rpc-types*` | OP Stack types |
-| Revm 38.0.0 / op-revm (okx/optimism fork) | `revm`, `revm-precompile`, `op-revm`, `alloy-op-evm` | EVM execution; precompile error model uses `PrecompileHalt` + status-based classification |
+| SP1 v6.10.0 (Hypercube) | `sp1-sdk`, `sp1-prover`, … (sp1-*/slop-* patched to `okx/sp1@514492ef`; guest-only `sp1-lib`/`sp1-zkvm` from crates.io 6.10.0) | zkVM prover engine |
+| Kona (okx/optimism f3c48c1d; upstream op-succinct v4.10.0 targets kona-client/v1.8.0) | `kona-driver`, `kona-executor`, `kona-preimage`, `kona-derive`, `kona-proof`, `kona-genesis` (all from okx/optimism rev f3c48c1d) | Full-node execution, derivation, output-root computation |
+| Hokulea v1.4.3 (upstream) | `hokulea-eigenda`, `hokulea-host-bin`, `hokulea-proof`, `hokulea-compute-proof`, canoe-sp1-cc-* | EigenDA commitment verification, KZG proofs (workspace members commented out — not compiled) |
+| Alloy =2.5.0 / alloy-primitives 1.7.3 | `alloy-provider`, `alloy-signer-*`, `alloy-rpc-types-*`, `alloy-consensus`, `alloy-contract` | Ethereum RPC + contract ABI |
+| Op-Alloy (okx/optimism rev f3c48c1d) | `op-alloy-consensus`, `op-alloy-network`, `op-alloy-rpc-types*` | OP Stack types |
+| Revm 43.0.3 / revm-precompile 43.0.3 / alloy-evm 0.39.0 / op-revm 20.0.0 (okx/optimism fork) | `revm`, `revm-precompile`, `op-revm`, `alloy-op-evm` | EVM execution; precompile error model uses `PrecompileHalt` + status-based classification |
 | Google Cloud KMS | `alloy-signer-gcp`, `gcloud-sdk` | HSM-backed transaction signing |
 | Web3Signer | HTTP / `alloy` | External remote signer protocol |
 | Asset-onchain remote signer (XLayer) | HTTP (custom) — `XLayerRemoteClient` | OKX-specific HSM-backed signing with AES-ECB + HMAC auth |
@@ -78,6 +77,6 @@ description: "Crate dependency map, storage, and external services for op-succin
 
 [Rule] `utils/host/Cargo.toml`: must NEVER add `kona-rpc`. — Triggers `reth-optimism-primitives` → alloy version conflict with hokulea. Locally-defined RPC types live in `utils/host/src/rpc_types.rs`.
 
-[Rule] `Cargo.toml` patch section: must NEVER remove the `okx/sp1#feat/gateway-proxy-v6.1.0` patches. — Production cluster auth depends on these forks.
+[Rule] `Cargo.toml` patch section: must NEVER remove the `okx/sp1@514492ef` (gateway-proxy) patches. — Production cluster auth depends on these forks.
 
 [Rule] `utils/proof`: must NEVER attempt to enable multiple DA features simultaneously. — `cfg_if` in `initialize_host()` allows only one host impl per binary.

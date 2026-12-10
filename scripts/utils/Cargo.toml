@@ -3,6 +3,7 @@ name = "op-succinct-scripts"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 authors.workspace = true
 repository.workspace = true
 homepage.workspace = true
@@ -82,12 +83,15 @@ op-succinct-fp.workspace = true
 # sp1
 sp1-sdk.workspace = true
 
+[dev-dependencies]
+tempfile.workspace = true
+
 [build-dependencies]
 op-succinct-build-utils.workspace = true
 
 [features]
 default = ["ethereum"]
-# celestia/eigenda excluded (DA backends not used by XLayer)
+# altda/celestia/eigenda excluded (DA backends not used by XLayer)
 ethereum = ["op-succinct-proof-utils/ethereum"]
 # Enable the real KMS provider in op-succinct-config-kms (production: fetch-fault-dispute-game-config).
 kms = ["op-succinct-config-kms/kms"]

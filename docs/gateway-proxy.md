@@ -65,7 +65,12 @@ This feature is implemented via a patched `sp1-sdk` in `Cargo.toml`:
 
 ```toml
 [patch.crates-io]
-sp1-sdk = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
+sp1-sdk = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+# ...every other sp1-*/slop-* crate is pinned to the same rev (see Cargo.toml)
 ```
 
-Based on SP1 v6.1.0. Only the `sp1-sdk` crate is modified; no other SP1 components are affected.
+Based on SP1 v6.10.0 (okx/sp1 branch `xl/upstream-merge/sp1-v6.10.0`, commit `514492ef`, which carries
+the gateway patch from `xl/feat/gateway-proxy-v6.1.0` @ `69930287`). Only the `sp1-sdk` network module
+(`crates/sdk/src/network/{client,gateway,grpc,mod}.rs`) differs from upstream SP1 v6.10.0; the
+remaining sp1/slop crates are pinned to the same revision only so the dependency graph contains a single
+copy of each.

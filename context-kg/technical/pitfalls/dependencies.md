@@ -6,7 +6,7 @@ description: "Dependency and build pitfalls — sp1 patches, kona-rpc avoidance,
 
 ## sp1 Patch Chain
 
-[Rule] Root `Cargo.toml [patch.crates-io]` must keep all `sp1-*` and `slop-*` crates pinned to `github.com/okx/sp1#feat/gateway-proxy-v6.1.0`. Removing any patch breaks production cluster gateway auth. Affected: every workspace member transitively pulls sp1. Recovery: re-add the patches and `cargo update`.
+[Rule] Root `Cargo.toml [patch.crates-io]` must keep all `sp1-*` and `slop-*` crates pinned to `github.com/okx/sp1@514492ef (branch xl/upstream-merge/sp1-v6.10.0, SP1 v6.10.0 + gateway patch)`. Removing any patch breaks production cluster gateway auth. Affected: every workspace member transitively pulls sp1. Recovery: re-add the patches and `cargo update`.
 
 ## kona-rpc Conflict
 
@@ -30,7 +30,7 @@ description: "Dependency and build pitfalls — sp1 patches, kona-rpc avoidance,
 
 ## ELF Build Pipeline
 
-[Rule] ELF compilation must run inside Docker (`tag v6.1.0`) via `sp1_build::build_program_with_args` — the in-repo `utils/build/src/lib.rs` build calls are intentionally commented out. Trigger: re-enabling the in-tree builder. Correct approach: build externally; don't run cargo prove build inside the workspace build script.
+[Rule] ELF compilation must run inside Docker (`tag v6.10.0`, with `--ignore-rust-version` because okx/optimism crates declare rust-version 1.99 while the SP1 guest toolchain is succinct-1.96.0) via `sp1_build::build_program_with_args` — the in-repo `utils/build/src/lib.rs` build calls are intentionally commented out. Trigger: re-enabling the in-tree builder. Correct approach: build externally; don't run cargo prove build inside the workspace build script.
 
 ## Cargo.lock Conflicts
 

@@ -11,7 +11,7 @@ description: "Quick start guide — prerequisites, build, run validity/fault-pro
 - [Just](https://github.com/casey/just) task runner
 - [Foundry](https://getfoundry.sh/) (for smart contracts)
 - System packages: `clang pkg-config libssl-dev libclang-dev protobuf-compiler jq`
-- SP1 v6.1.0: `curl -L https://sp1.succinct.xyz | bash && ~/.sp1/bin/sp1up -v 6.1.0`
+- SP1 v6.10.0: `curl -L https://sp1.succinct.xyz | bash && ~/.sp1/bin/sp1up -v 6.10.0`
 
 ## Build
 

@@ -6,6 +6,7 @@ use op_succinct_host_utils::{
     block_range::{get_validated_block_range, split_range_basic},
     fetcher::OPSuccinctDataFetcher,
     host::OPSuccinctHost,
+    l1_selection::L1BlockSelectionConfig,
     witness_generation::WitnessGenerator,
 };
 use op_succinct_proof_utils::{get_range_elf_embedded, initialize_host};
@@ -28,19 +29,17 @@ async fn main() -> Result<()> {
     // place, before the first config read. Fail-closed on any resolution problem.
     op_succinct_config_kms::init_startup_config()?;
 
-    let data_fetcher = OPSuccinctDataFetcher::new_with_rollup_config().await?;
+    let l1_selection = L1BlockSelectionConfig::from_env()?;
+    let data_fetcher =
+        OPSuccinctDataFetcher::new_with_rollup_config_and_l1_selection(l1_selection).await?;
     let l2_chain_id = data_fetcher.get_l2_chain_id().await?;
 
     let host = initialize_host(Arc::new(data_fetcher.clone()));
 
-    let (l2_start_block, l2_end_block) = get_validated_block_range(
-        host.as_ref(),
-        &data_fetcher,
-        args.start,
-        args.end,
-        args.default_range,
-    )
-    .await?;
+    data_fetcher.validate_l1_selection().await?;
+
+    let (l2_start_block, l2_end_block) =
+        get_validated_block_range(&data_fetcher, args.start, args.end, args.default_range).await?;
 
     let split_ranges = split_range_basic(l2_start_block, l2_end_block, args.effective_batch_size());
 
@@ -66,7 +65,7 @@ async fn main() -> Result<()> {
 
     // Now, write the successful ranges to
     // /sp1-testing-suite-artifacts/op-succinct-chain-{l2_chain_id}-{start}-{end} The folders
-    // should each have the RANGE_ELF_EMBEDDED/CELESTIA_RANGE_ELF_EMBEDDED as program.bin, and the
+    // should each have the selected range ELF as program.bin, and the
     // serialized stdin should be written to stdin.bin.
     let cargo_metadata = cargo_metadata::MetadataCommand::new().exec().unwrap();
     let root_dir = PathBuf::from(cargo_metadata.workspace_root).join("sp1-testing-suite-artifacts");

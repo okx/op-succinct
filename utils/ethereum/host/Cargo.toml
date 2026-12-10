@@ -2,6 +2,7 @@
 name = "op-succinct-ethereum-host-utils"
 version.workspace = true
 license.workspace = true
+publish.workspace = true
 edition.workspace = true
 
 [dependencies]
@@ -20,7 +21,6 @@ kona-preimage.workspace = true
 kona-proof.workspace = true
 
 # alloy
-alloy-eips.workspace = true
 alloy-primitives.workspace = true
 
 # general

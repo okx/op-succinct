@@ -4,18 +4,18 @@ members = [
     "utils/host",
     "utils/build",
     "utils/config-kms",
-    # "utils/celestia/client",  # Not used by XLayer; excluded to avoid hana dependency
-    # "utils/celestia/host",
     # "utils/eigenda/client",   # Not used by XLayer; excluded to avoid hokulea dependency
     # "utils/eigenda/host",
+    # "utils/altda/client",     # Not used by XLayer (Ethereum blob DA only)
+    # "utils/altda/host",
     "utils/proof",
     "utils/signer",
     "utils/ethereum/client",
     "utils/ethereum/host",
     "programs/range/ethereum",
     "programs/range/utils",
-    # "programs/range/celestia",  # Not used by XLayer
     # "programs/range/eigenda",   # Not used by XLayer
+    # "programs/range/altda",     # Not used by XLayer
     "programs/aggregation",
     "scripts/*",
     "validity",
@@ -30,11 +30,12 @@ resolver = "2"
 
 [workspace.package]
 license = "MIT"
+publish = false
 edition = "2021"
 authors = ["ratankaliani", "zachobront", "fakedev9999", "yuwen01"]
 homepage = "https://succinctlabs.github.io/op-succinct/"
 repository = "https://github.com/succinctlabs/op-succinct"
-version = "4.3.0"
+version = "4.10.0"
 
 [workspace.dependencies]
 # general
@@ -92,28 +93,27 @@ tempfile = "3.10.1"
 vergen = "=9.0.4"
 vergen-git2 = "=1.0.5"
 
-# kona
-kona-mpt = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
-kona-derive = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6", default-features = false }
-kona-driver = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
-kona-preimage = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6", features = [
+kona-mpt = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+kona-derive = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
+kona-driver = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+kona-preimage = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", features = [
     "rkyv",
     "serde",
 ] }
-kona-executor = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
-kona-proof = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
+kona-executor = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+kona-proof = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
 
-kona-client = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
-kona-host = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
-kona-providers-alloy = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
+kona-client = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+kona-host = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+kona-providers-alloy = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
 # Note: kona-rpc is NOT included to avoid rollup-boost -> reth-optimism-primitives dependency
 # which causes alloy version conflicts. RPC types are defined locally in
 # utils/host/src/rpc_types.rs instead.
-kona-protocol = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6", default-features = false }
-kona-registry = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6", default-features = false }
-kona-genesis = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6", default-features = false }
+kona-protocol = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
+kona-registry = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
+kona-genesis = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
 
-# hana / hokulea (Celestia/EigenDA DA backends) — not used by XLayer; excluded from workspace
+# hokulea (EigenDA DA backend) — not used by XLayer; excluded from workspace
 
 # op-succinct
 op-succinct-prove = { path = "scripts/prove" }
@@ -126,40 +126,40 @@ op-succinct-validity = { path = "validity" }
 op-succinct-fp = { path = "fault-proof" }
 op-succinct-ethereum-client-utils = { path = "utils/ethereum/client" }
 op-succinct-ethereum-host-utils = { path = "utils/ethereum/host" }
-# op-succinct-celestia-*/eigenda-* excluded (not used by XLayer)
+# op-succinct-altda-*/eigenda-* excluded (not used by XLayer)
 op-succinct-proof-utils = { path = "utils/proof" }
 op-succinct-signer-utils = { path = "utils/signer" }
 op-succinct-signer-gcp-utils = { path = "utils/signer-gcp" }
 op-succinct-range-utils = { path = "programs/range/utils" }
 op-succinct-bindings = { path = "bindings" }
 
-# Alloy (Network)
-alloy-signer-local = { version = "2.0.0" }
-alloy-provider = { version = "2.0.0" }
-alloy-transport = { version = "2.0.0" }
-alloy-transport-http = { version = "2.0.0" }
-alloy-contract = { version = "2.0.0" }
-alloy-network = { version = "2.0.0" }
+# Alloy (Network) — exact-pinned to the alloy 2.5.0 resolved by okx/optimism f3c48c1d
+alloy-signer-local = { version = "=2.5.0" }
+alloy-provider = { version = "=2.5.0" }
+alloy-transport = { version = "=2.5.0" }
+alloy-transport-http = { version = "=2.5.0" }
+alloy-contract = { version = "=2.5.0" }
+alloy-network = { version = "=2.5.0" }
 
 # Alloy
-alloy-rlp = { version = "0.3.13", default-features = false }
+alloy-rlp = { version = "0.3.16", default-features = false }
 alloy-trie = { version = "0.9.4", default-features = false, features = [
     "ethereum",
 ] }
-alloy-eips = { version = "2.0.0", default-features = false, features = ["kzg"] }
-alloy-serde = { version = "2.0.0", default-features = false }
-alloy-consensus = { version = "2.0.0", default-features = false }
-alloy-tx-macros = { version = "2.0.0", default-features = false }
-alloy-rpc-types = { version = "2.0.0", default-features = false }
-alloy-rpc-client = { version = "2.0.0", default-features = false }
-alloy-node-bindings = { version = "2.0.0", default-features = false }
-alloy-rpc-types-engine = { version = "2.0.0", default-features = false }
-alloy-rpc-types-beacon = { version = "2.0.0", default-features = false }
-alloy-rpc-types-eth = { version = "2.0.0", default-features = false }
-alloy-rpc-types-trace = { version = "2.0.0", default-features = false }
-alloy-signer = { version = "2.0.0", default-features = false }
-alloy-signer-gcp = { version = "2.0.0", default-features = false }
-alloy = { version = "2.0.0", features = [
+alloy-eips = { version = "=2.5.0", default-features = false, features = ["kzg"] }
+alloy-serde = { version = "=2.5.0", default-features = false }
+alloy-consensus = { version = "=2.5.0", default-features = false }
+alloy-tx-macros = { version = "=2.5.0", default-features = false }
+alloy-rpc-types = { version = "=2.5.0", default-features = false }
+alloy-rpc-client = { version = "=2.5.0", default-features = false }
+alloy-node-bindings = { version = "=2.5.0", default-features = false }
+alloy-rpc-types-engine = { version = "=2.5.0", default-features = false }
+alloy-rpc-types-beacon = { version = "=2.5.0", default-features = false }
+alloy-rpc-types-eth = { version = "=2.5.0", default-features = false }
+alloy-rpc-types-trace = { version = "=2.5.0", default-features = false }
+alloy-signer = { version = "=2.5.0", default-features = false }
+alloy-signer-gcp = { version = "=2.5.0", default-features = false }
+alloy = { version = "=2.5.0", features = [
     "reqwest",
     "network",
     "providers",
@@ -168,50 +168,71 @@ alloy = { version = "2.0.0", features = [
 ] }
 
 # Keccak with the SHA3 patch is more efficient than the default Keccak.
-alloy-primitives = { version = "1.6.0", default-features = false, features = [
+alloy-primitives = { version = "1.6.1", default-features = false, features = [
     "sha3-keccak",
 ] }
-alloy-sol-types = { version = "1.6.0", default-features = false }
-alloy-sol-macro = { version = "1.6.0", default-features = false }
+alloy-sol-types = { version = "1.6.1", default-features = false }
+alloy-sol-macro = { version = "1.6.1", default-features = false }
 alloy-chains = { version = "0.2.30", default-features = false }
 
-# OP Alloy - from the optimism monorepo (okx/optimism a492b62b)
-op-alloy-consensus = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6", default-features = false }
-op-alloy-rpc-types = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6", default-features = false }
-op-alloy-rpc-types-engine = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6", default-features = false }
-op-alloy-network = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6", default-features = false }
+# OP Alloy from the same okx/optimism revision as Kona (f3c48c1d).
+op-alloy-consensus = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
+op-alloy-rpc-types = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
+op-alloy-rpc-types-engine = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
+op-alloy-network = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
 
 # Execution
-alloy-evm = { version = "0.36.0", default-features = false }
-alloy-op-evm = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6", default-features = false }
+alloy-evm = { version = "0.39.0", default-features = false }
+alloy-op-evm = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
 # Use kzg-rs and substrate-bn for the zkVM.
-# Versions aligned with okx/optimism a492b62b (revm 40 era)
-revm = { version = "40.0.3", default-features = false, features = [
+# Versions aligned with okx/optimism f3c48c1d (revm 43 / revm-precompile 43;
+# upstream v4.10.0 pins revm 42 for kona-client/v1.8.0).
+revm = { version = "43.0.3", default-features = false, features = [
     "bn",
 ] }
-revm-precompile = { version = "36.0.3", default-features = false }
-op-revm = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6", default-features = false }
+revm-precompile = { version = "43.0.3", default-features = false }
+# op-revm from the okx/optimism monorepo to match Kona (alloy-op-evm + kona
+# pull this git op-revm; the crates.io op-revm is a distinct type and causes
+# OpSpecId/OpHaltReason/OpEvm mismatches against the kona executor).
+op-revm = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2", default-features = false }
 
-# SP1 v6.1.0 (Hypercube)
-sp1-sdk = { version = "=6.1.0", features = ["network", "blocking", "profiling"] }
-sp1-lib = { version = "=6.1.0", features = ["verify"] }
-sp1-zkvm = { version = "=6.1.0", features = ["verify"] }
-sp1-build = "=6.1.0"
-sp1-prover = "=6.1.0"
-sp1-prover-types = "=6.1.0"
-sp1-core-executor = "=6.1.0"
-sp1-hypercube = "=6.1.0"
-sp1-primitives = "=6.1.0"
-sp1-cluster-artifact = { git = "https://github.com/okx/sp1-cluster", rev = "f3995e8aba652f3c27547eaed63fd276ea169ec2" }
-sp1-cluster-common = { git = "https://github.com/okx/sp1-cluster", rev = "f3995e8aba652f3c27547eaed63fd276ea169ec2" }
-sp1-cluster-utils = { git = "https://github.com/okx/sp1-cluster", rev = "f3995e8aba652f3c27547eaed63fd276ea169ec2" }
+# SP1 v6.10.0 (Hypercube). All sp1-*/slop-* crates are redirected to the okx/sp1
+# gateway-proxy fork in [patch.crates-io] below.
+sp1-sdk = { version = "=6.10.0", features = ["network", "blocking", "profiling"] }
+sp1-lib = { version = "=6.10.0", features = ["verify"] }
+sp1-zkvm = { version = "=6.10.0", features = ["verify"] }
+sp1-build = "=6.10.0"
+sp1-prover = "=6.10.0"
+sp1-prover-types = "=6.10.0"
+sp1-core-executor = "=6.10.0"
+sp1-hypercube = "=6.10.0"
+sp1-primitives = "=6.10.0"
+# sp1-cluster v2.9.0 (SP1 6.10). The previous okx/sp1-cluster fork (xl/gasless-n2 @ f3995e8a,
+# v2.1.2 + `#![recursion_limit = "256"]` in sp1-cluster-utils) is no longer needed: v2.9.0
+# already carries that recursion limit.
+sp1-cluster-artifact = { git = "https://github.com/succinctlabs/sp1-cluster.git", tag = "v2.9.0" }
+sp1-cluster-common = { git = "https://github.com/succinctlabs/sp1-cluster.git", tag = "v2.9.0" }
+sp1-cluster-utils = { git = "https://github.com/succinctlabs/sp1-cluster.git", tag = "v2.9.0" }
 
 # kzg
 kzg-rs = { version = "0.2.8", features = ["rkyv", "serde"] }
 c-kzg = { version = "2.0.0", default-features = false }
 
+# grpc (used by the validity proposer's optional `agglayer` feature)
+tonic = "0.12.3"
+tonic-build = "0.12.3"
+prost = "0.13.5"
+
 # Cloud dependencies
-gcloud-sdk = { version = "0.29", default-features = false, features = ["google-cloud-kms-v1", "google-longrunning", "tls-webpki-roots"] }
+# Must match the gcloud-sdk version + TLS feature used by alloy-signer-gcp 2.0.5
+# (0.29, tls-webpki-roots). gcloud-sdk's default `tls-roots` and `tls-webpki-roots`
+# are mutually exclusive (both define `init_tls_config`), so default features are
+# disabled and the same feature set as alloy-signer-gcp is selected here.
+gcloud-sdk = { version = "0.29", default-features = false, features = [
+    "google-cloud-kms-v1",
+    "google-longrunning",
+    "tls-webpki-roots",
+] }
 ok-kms-rust = { path = "stubs/ok-kms-rust" }
 
 [profile.release-client-lto]
@@ -221,67 +242,79 @@ codegen-units = 1
 lto = "fat"
 
 [patch.crates-io]
-sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.9-sp1-6.0.0" }
-sha3 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha3", tag = "patch-sha3-0.10.8-sp1-6.0.0" }
-substrate-bn = { git = "https://github.com/sp1-patches/bn", tag = "patch-0.6.0-sp1-6.0.0-substrate-bn" }
-p256 = { git = "https://github.com/sp1-patches/elliptic-curves", tag = "patch-p256-13.2-sp1-6.0.0" }
-k256 = { git = "https://github.com/sp1-patches/elliptic-curves", tag = "patch-k256-13.4-sp1-6.0.0" }
-tiny-keccak = { git = "https://github.com/sp1-patches/tiny-keccak", tag = "patch-2.0.2-sp1-6.0.0" }
+sha2 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.10.9-sp1-6.10.0" }
+# REVM 42 uses SHA2 0.11; preserve SP1 acceleration alongside SHA2 0.10 callers.
+sha2-v11 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha2", tag = "patch-sha2-0.11.0-sp1-6.10.0" }
+sha3 = { git = "https://github.com/sp1-patches/RustCrypto-hashes", package = "sha3", tag = "patch-sha3-0.11.0-sp1-6.0.0" }
+substrate-bn = { git = "https://github.com/sp1-patches/bn", tag = "patch-0.6.0-sp1-6.10.0-substrate-bn-r1" }
+p256 = { git = "https://github.com/sp1-patches/elliptic-curves", tag = "patch-p256-13.2-sp1-6.10.0" }
+k256 = { git = "https://github.com/sp1-patches/elliptic-curves", tag = "patch-k256-13.4-sp1-6.10.0" }
+tiny-keccak = { git = "https://github.com/sp1-patches/tiny-keccak", tag = "patch-2.0.2-sp1-6.10.0" }
 
-# Patch sp1 crates to add gateway proxy support (only sp1-sdk is modified;
-# all sp1/slop crates pinned to the same branch for version consistency)
-sp1-sdk = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-build = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-core-executor = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-core-machine = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-cuda = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-curves = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-derive = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-hypercube = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-jit = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-primitives = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-prover = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-prover-types = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-recursion-circuit = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-recursion-compiler = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-recursion-executor = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-recursion-gnark-ffi = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-recursion-machine = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-sp1-verifier = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-air = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-algebra = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-alloc = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-baby-bear = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-basefold = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-basefold-prover = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-bn254 = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-challenger = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-commit = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-dft = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-fri = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-futures = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-jagged = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-keccak-air = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-koala-bear = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-matrix = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-maybe-rayon = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-merkle-tree = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-multilinear = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-poseidon2 = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-primitives = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-stacked = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-sumcheck = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-symmetric = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-tensor = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-uni-stark = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-utils = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
-slop-whir = { git = "https://github.com/okx/sp1", branch = "feat/gateway-proxy-v6.1.0" }
+# Patch sp1/slop crates to the XLayer gateway-proxy fork: okx/sp1 xl/upstream-merge/sp1-v6.10.0
+# (SP1 v6.10.0 + gateway patch from xl/feat/gateway-proxy-v6.1.0 @ 69930287). Only sp1-sdk carries
+# functional changes (SP1_GATEWAY_HOST routing + auth middleware); every other sp1-*/slop-* crate is
+# pinned to the same revision so the graph contains exactly one copy of each. Guest-only crates
+# sp1-lib / sp1-zkvm stay on crates.io 6.10.0 (identical source; keeps guest ELFs reproducible
+# against upstream). Pinned by `rev` (not branch) so the lock cannot drift.
+sp1-build = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-core-executor = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-core-executor-runner = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-core-executor-runner-binary = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-core-machine = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-curves = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-derive = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-hypercube = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-jit = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-primitives = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-prover = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-prover-types = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-recursion-circuit = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-recursion-compiler = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-recursion-executor = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-recursion-gnark-ffi = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-recursion-machine = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-sdk = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+sp1-verifier = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-air = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-algebra = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-alloc = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-baby-bear = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-basefold = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-basefold-prover = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-bn254 = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-challenger = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-commit = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-dft = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-fri = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-futures = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-jagged = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-keccak-air = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-koala-bear = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-matrix = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-maybe-rayon = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-merkle-tree = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-multilinear = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-poseidon2 = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-primitives = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-stacked = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-sumcheck = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-symmetric = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-tensor = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-uni-stark = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-utils = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
+slop-whir = { git = "https://github.com/okx/sp1", rev = "514492efc03da1bd5559f92379742a17ed19d136" }
 
-# Redirect crates.io op-alloy / alloy-op-evm to the optimism monorepo
+# Redirect crates.io op-alloy / alloy-op-evm / op-revm to the okx/optimism monorepo
 # so all kona path-deps resolve to the same versions.
-op-alloy-consensus = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
-op-alloy-network = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
-op-alloy-rpc-types = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
-op-alloy-rpc-types-engine = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
-alloy-op-evm = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
-op-revm = { git = "https://github.com/okx/optimism", rev = "a492b62bbecbdcf3be90719e042c9abca47c8cc6" }
+op-alloy-consensus = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+op-alloy-network = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+op-alloy-rpc-types = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+op-alloy-rpc-types-engine = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+op-alloy-provider = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+alloy-op-evm = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+alloy-op-hardforks = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+op-alloy = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }
+# op-revm must also be patched to git so the whole graph uses the okx/optimism op-revm
+# (otherwise OpSpecId/OpEvm type mismatches against the kona executor).
+op-revm = { git = "https://github.com/okx/optimism", rev = "f3c48c1da1119dcacdd824798737b26e3998a1e2" }

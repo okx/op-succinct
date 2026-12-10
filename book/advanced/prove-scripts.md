@@ -70,6 +70,8 @@ AGG_PROOF_MODE=plonk             # Options: plonk, groth16
 
 Each script reads only its own strategy env var, so `RANGE_PROOF_STRATEGY` and `AGG_PROOF_STRATEGY` can be set independently.
 
+For an mTLS endpoint, configure the client identity as described in [Prover Network Connection](./prover-network.md#mutual-tls-client-authentication).
+
 **Proof Strategies:**
 - `reserved`: Uses reserved SP1 network capacity
 - `hosted`: Uses hosted proof generation service
@@ -228,7 +230,7 @@ host.run() → WitnessData → get_sp1_stdin() → SP1Stdin
 
 ### Usage
 
-Use `--cache` to enable caching. On the first run, the witness is generated and saved. On subsequent runs, the cached witness is loaded instantly.
+With `--cache`, the scripts save each new witness and reuse it when the chain, L2 range, and resolved L1 head hash match. After an upgrade, the scripts regenerate a witness if its old filename omits the L1 head hash.
 
 ```bash
 # First run: generates witness and saves to cache
@@ -241,18 +243,14 @@ cargo run --bin multi --release -- --start 1000 --end 1020 --cache --prove
 ### Cache Location
 
 ```
-data/{chain_id}/witness-cache/{start_block}-{end_block}-stdin.bin
+data/{chain_id}/witness-cache/{start_block}-{end_block}-{l1_head_hash}-stdin.bin
 ```
 
 ### DA Compatibility
 
-| DA Type | Compatible With |
-|---------|-----------------|
-| Ethereum (default) | Celestia |
-| Celestia | Ethereum |
-| EigenDA | EigenDA only |
-
-Cache files are compatible between Ethereum and Celestia, but **not** with EigenDA. Don't mix cache files across incompatible DA types.
+Reuse cache files with the same DA backend that produced them.
+Ethereum DA and AltDA use the same witness format, while EigenDA uses a different format.
+A shared format does not make cache files interchangeable between DA backends.
 
 ### Cache Management
 
@@ -260,8 +258,8 @@ Cache files are compatible between Ethereum and Celestia, but **not** with Eigen
 # Clear all cache for a chain
 rm -rf data/{chain_id}/witness-cache/
 
-# Clear specific range
-rm data/{chain_id}/witness-cache/{start}-{end}-stdin.bin
+# Clear one witness
+rm data/{chain_id}/witness-cache/{start}-{end}-{l1_head_hash}-stdin.bin
 ```
 
 Cache files are typically 100MB-1GB per range.

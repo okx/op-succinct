@@ -1,16 +1,15 @@
 #![recursion_limit = "256"]
 
-use std::{env, sync::Arc};
+use std::env;
 
 use alloy_eips::BlockId;
 use anyhow::{bail, Result};
 use fault_proof::config::FaultDisputeGameConfig;
 use op_succinct_host_utils::{
     fetcher::{OPSuccinctDataFetcher, RPCMode},
-    host::OPSuccinctHost,
+    l1_selection::L1BlockSelectionConfig,
     setup_logger, OP_SUCCINCT_FAULT_DISPUTE_GAME_CONFIG_PATH,
 };
-use op_succinct_proof_utils::initialize_host;
 use op_succinct_scripts::config_common::{
     find_project_root, get_shared_config_data, parse_addresses, write_config_file,
     TWO_WEEKS_IN_SECONDS,
@@ -77,8 +76,10 @@ use serde_json::Value;
 /// Generates `contracts/opsuccinctfdgconfig.json` containing all configuration parameters
 /// needed for the Solidity deployment scripts.
 async fn update_fdg_config() -> Result<()> {
-    let data_fetcher = OPSuccinctDataFetcher::new_with_rollup_config().await?;
-    let host = initialize_host(Arc::new(data_fetcher.clone()));
+    let l1_selection = L1BlockSelectionConfig::from_env()?;
+    let data_fetcher =
+        OPSuccinctDataFetcher::new_with_rollup_config_and_l1_selection(l1_selection).await?;
+    data_fetcher.validate_l1_selection().await?;
     let shared_config = get_shared_config_data(data_fetcher.clone()).await?;
 
     // Game configuration.
@@ -131,6 +132,24 @@ async fn update_fdg_config() -> Result<()> {
         "0x0000000000000000000000000000000000000000".to_string()
     });
 
+    // Existing AnchorStateRegistry to reuse during deployment.
+    // Named EXISTING_* to distinguish from the runtime ANCHOR_STATE_REGISTRY_ADDRESS env var.
+    // If provided, the deployment will use this existing ASR instead of deploying a new one.
+    let existing_anchor_state_registry =
+        env::var("EXISTING_ANCHOR_STATE_REGISTRY").unwrap_or_else(|_| {
+            // Default to zero address - will deploy a new AnchorStateRegistry
+            "0x0000000000000000000000000000000000000000".to_string()
+        });
+
+    // Existing DisputeGameFactory to reuse during deployment.
+    // Named EXISTING_* to distinguish from runtime DGF address references.
+    // If provided, the deployment will register game type 42 in this existing factory.
+    let existing_dispute_game_factory_proxy = env::var("EXISTING_DISPUTE_GAME_FACTORY_PROXY")
+        .unwrap_or_else(|_| {
+            // Default to zero address - will deploy a new DisputeGameFactory
+            "0x0000000000000000000000000000000000000000".to_string()
+        });
+
     // SystemConfig configuration - derive from rollup config by default.
     // For production deployments, this is required for proper guardian functionality.
     // For testing, if zero address, a MockSystemConfig will be deployed.
@@ -143,25 +162,18 @@ async fn update_fdg_config() -> Result<()> {
     });
     log::info!("Using SystemConfig address: {system_config_address}");
 
-    // Get starting block number - use `latest finalized - dispute game finality delay` if not set.
+    // Get starting block number - use `latest finalized - dispute game finality delay` if
+    // `STARTING_L2_BLOCK_NUMBER` is unset. The default is rooted at the literal L2 finalized
+    // block, *independent of `L1_BLOCK_TAG`*. Bootstrap config (which ends up baked into a
+    // deployed dispute game) must not silently shift to a less-final anchor just because the
+    // operator turned `safe`/`latest` on for proposer latency. Explicit env override still wins.
     let starting_l2_block_number = match env::var("STARTING_L2_BLOCK_NUMBER") {
         Ok(n) => n.parse().unwrap(),
         Err(_) => {
-            // Use finalized block minus the finality delay as a starting point
-            let finalized_l2_header = data_fetcher.get_l2_header(BlockId::finalized()).await?;
-            let finalized_l2_block = finalized_l2_header.number;
-
-            let block_time = &rollup_config.block_time;
-
-            let num_blocks_for_finality = dispute_game_finality_delay_seconds / block_time;
-            let search_start = finalized_l2_block.saturating_sub(num_blocks_for_finality);
-
-            // Now search for the highest finalized block with available data
             let finalized_l2_block_number =
-                match host.get_finalized_l2_block_number(&data_fetcher, search_start).await? {
-                    Some(block_num) => block_num,
-                    None => search_start,
-                };
+                data_fetcher.get_l2_header(BlockId::finalized()).await?.number;
+            let num_blocks_for_finality =
+                dispute_game_finality_delay_seconds / rollup_config.block_time;
 
             // NOTE: Starting from block 0 (genesis) is intentionally disallowed because in
             // op-stack chains genesis state is provided as part of the `RollupConfig`, which is
@@ -200,6 +212,8 @@ async fn update_fdg_config() -> Result<()> {
         challenger_addresses,
         challenger_bond_wei,
         dispute_game_finality_delay_seconds,
+        existing_anchor_state_registry,
+        existing_dispute_game_factory_proxy,
         fallback_timeout_fp_secs,
         game_type,
         initial_bond_wei,

@@ -4,6 +4,7 @@ use alloy_provider::{Provider, ProviderBuilder};
 use anyhow::Result;
 use op_succinct_host_utils::{
     fetcher::OPSuccinctDataFetcher,
+    l1_selection::L1BlockSelectionConfig,
     metrics::{init_metrics, MetricsGauge},
     setup_logger,
 };
@@ -45,7 +46,20 @@ async fn main() -> Result<()> {
     // place, before the first config read. Fail-closed on any resolution problem.
     op_succinct_config_kms::init_startup_config()?;
 
-    let fetcher = OPSuccinctDataFetcher::new_with_rollup_config().await?;
+    // Parse the L1 block selection config first so any user-facing error happens before
+    // we touch RPCs or DBs. The SafeDB check (only needed for DA backends whose non-default
+    // path goes through `optimism_safeHeadAtL1Block`) runs once the host is constructed.
+    let l1_selection = L1BlockSelectionConfig::from_env()?;
+    info!(
+        tag = ?l1_selection.tag,
+        confirmations = l1_selection.confirmations,
+        is_default = l1_selection.is_default(),
+        l1_head_buffer_override = ?l1_selection.head_buffer,
+        "L1 block selection configured"
+    );
+
+    let fetcher =
+        OPSuccinctDataFetcher::new_with_rollup_config_and_l1_selection(l1_selection).await?;
 
     // Read the environment variables.
     let env_config = read_proposer_env().await?;
@@ -87,6 +101,7 @@ async fn main() -> Result<()> {
         agg_cycle_limit: env_config.agg_cycle_limit,
         agg_gas_limit: env_config.agg_gas_limit,
         whitelist: env_config.whitelist,
+        private_stdin: env_config.private_stdin,
         min_auction_period: env_config.min_auction_period,
         auction_timeout: env_config.auction_timeout,
         tx_confirmation_timeout: env_config.tx_confirmation_timeout,
@@ -97,38 +112,35 @@ async fn main() -> Result<()> {
 
     let host = initialize_host(fetcher.clone().into());
 
-    let proposer = Proposer::new(
-        l1_provider,
-        db_client.clone(),
-        fetcher.into(),
-        proposer_config,
-        env_config.signer,
-        env_config.loop_interval,
-        host,
-    )
-    .await?;
+    fetcher.validate_l1_selection().await?;
 
-    // Spawn a thread for the proposer.
-    info!("Starting proposer.");
-    let proposer_handle = tokio::spawn(async move {
-        if let Err(e) = proposer.run().await {
-            tracing::error!("Proposer error: {}", e);
-            return Err(e);
-        }
-        Ok(())
-    });
-
+    let proposer = Arc::new(
+        Proposer::new(
+            l1_provider,
+            db_client.clone(),
+            fetcher.into(),
+            proposer_config,
+            env_config.signer,
+            env_config.loop_interval,
+            host,
+        )
+        .await?,
+    );
     // Initialize metrics exporter.
     info!("Initializing metrics on port {}", env_config.metrics_port);
-    ValidityGauge::register_all();
     init_metrics(&env_config.metrics_port);
+    ValidityGauge::register_all();
 
-    // Wait for all tasks to complete.
-    let proposer_res = proposer_handle.await?;
-    if let Err(e) = proposer_res {
-        tracing::error!("Proposer task failed: {}", e);
-        return Err(e);
-    }
+    proposer.initialize().await?;
 
-    Ok(())
+    info!("Starting proposer.");
+
+    #[cfg(feature = "agglayer")]
+    return tokio::select! {
+        result = proposer.clone().run() => result,
+        result = op_succinct_validity::grpc::serve(env_config.grpc_addr, proposer) => result,
+    };
+
+    #[cfg(not(feature = "agglayer"))]
+    proposer.run().await
 }

@@ -1,6 +1,12 @@
 use alloy_sol_macro::sol;
 use serde::{Deserialize, Serialize};
 
+/// `BondDistributionMode.UNDECIDED` in the Optimism dispute-game contracts.
+pub const BOND_DISTRIBUTION_MODE_UNDECIDED: u8 = 0;
+
+/// Maximum consecutive close-game failures before automatic retries pause until restart.
+pub const MAX_CLOSE_GAME_FAILURES: u8 = 5;
+
 sol! {
     type GameType is uint32;
     type Claim is bytes32;
@@ -79,6 +85,9 @@ sol! {
         /// @notice Getter for the status of the game.
         function status() public view returns (GameStatus status_);
 
+        /// @notice Timestamp at which the game was resolved.
+        function resolvedAt() public view returns (uint64 resolvedAt_);
+
         /// @notice Getter for the claim data.
         function claimData() public view returns (ClaimData memory claimData_);
 
@@ -101,7 +110,7 @@ sol! {
         function gameOver() external view returns (bool gameOver_);
 
         /// @notice Returns the max challenge duration.
-        function maxChallengeDuration() external view returns (uint256 maxChallengeDuration_);
+        function maxChallengeDuration() external view returns (uint64 maxChallengeDuration_);
 
         /// @notice Returns the max prove duration.
         function maxProveDuration() external view returns (uint64 maxProveDuration_);
@@ -123,6 +132,12 @@ sol! {
 
         /// @notice Claim the credit belonging to the recipient address.
         function claimCredit(address _recipient) external;
+
+        /// @notice Closes out the game and determines the bond distribution mode.
+        function closeGame() external;
+
+        /// @notice Returns the bond distribution mode.
+        function bondDistributionMode() external view returns (uint8);
 
         /// @notice Returns the credit balance of a given recipient.
         function credit(address _recipient) external view returns (uint256 credit_);

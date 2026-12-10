@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use alloy_primitives::{Address, B256, U256};
 use fault_proof::{
-    backup::{ProposerBackup, BACKUP_VERSION},
+    backup::{GameCreation, ProposerBackup, BACKUP_VERSION},
     contract::{GameStatus, ProposalStatus},
     proposer::Game,
 };
@@ -23,6 +23,7 @@ fn test_game(index: u64, parent_index: u32) -> Game {
         proposal_status: ProposalStatus::Unchallenged,
         deadline: 0,
         should_attempt_to_resolve: false,
+        should_attempt_to_close_game: false,
         should_attempt_to_claim_bond: false,
         aggregation_vkey: B256::ZERO,
         range_vkey_commitment: B256::ZERO,
@@ -81,12 +82,22 @@ mod persistence {
     fn save_and_load_roundtrip() {
         let (_dir, path) = temp_backup_path();
 
-        let original = ProposerBackup::new(
+        let mut original = ProposerBackup::new(
             Some(U256::from(5)),
             vec![test_game(0, u32::MAX), test_game(1, 0), test_game(2, 1)],
             Some(U256::from(2)),
         );
 
+        original.last_created_game_l2_block = 103;
+        original.last_created_game_address = Address::repeat_byte(1);
+        original.last_created_game_observation = Some(GameCreation {
+            observed_l1_block: 42,
+            output_root: B256::repeat_byte(2),
+            extra_data: vec![3; 36].into(),
+        });
+        original
+            .removed_games
+            .insert(U256::from(4), alloy_eips::BlockNumHash::new(43, B256::repeat_byte(4)));
         original.save(&path).unwrap();
         let loaded = ProposerBackup::load(&path).unwrap();
 
@@ -94,6 +105,40 @@ mod persistence {
         assert_eq!(loaded.cursor, original.cursor);
         assert_eq!(loaded.games.len(), 3);
         assert_eq!(loaded.anchor_game_index, original.anchor_game_index);
+        assert_eq!(loaded.last_created_game_l2_block, original.last_created_game_l2_block);
+        assert_eq!(loaded.last_created_game_address, original.last_created_game_address);
+        assert_eq!(loaded.last_created_game_observation, original.last_created_game_observation);
+        assert_eq!(loaded.removed_games, original.removed_games);
+    }
+
+    #[test]
+    fn save_and_load_removed_only_backup() {
+        let (_dir, path) = temp_backup_path();
+        let mut backup = ProposerBackup::new(Some(U256::from(2)), vec![], None);
+        backup
+            .removed_games
+            .insert(U256::ZERO, alloy_eips::BlockNumHash::new(43, B256::repeat_byte(4)));
+        backup.save(&path).unwrap();
+        let restored = ProposerBackup::load(&path).expect("Removal records must survive restart");
+        assert!(restored.games.is_empty());
+        assert_eq!(restored.cursor, backup.cursor);
+        assert_eq!(restored.removed_games, backup.removed_games);
+    }
+
+    #[test]
+    fn old_backup_preserves_guard_without_inventing_observed_height() {
+        let (_dir, path) = temp_backup_path();
+        let mut backup = serde_json::to_value(ProposerBackup::new(None, vec![], None)).unwrap();
+        backup.as_object_mut().unwrap().remove("last_created_game_observation");
+        backup.as_object_mut().unwrap().remove("removed_games");
+        backup["last_created_game_l2_block"] = serde_json::json!(103);
+        backup["last_created_game_address"] = serde_json::json!(Address::repeat_byte(1));
+        std::fs::write(&path, backup.to_string()).unwrap();
+        let loaded = ProposerBackup::load(&path).unwrap();
+        assert_eq!(loaded.last_created_game_l2_block, 103);
+        assert_eq!(loaded.last_created_game_address, Address::repeat_byte(1));
+        assert_eq!(loaded.last_created_game_observation, None);
+        assert!(loaded.removed_games.is_empty());
     }
 
     #[test]
@@ -149,7 +194,22 @@ mod integration {
     use tokio::time::{sleep, Duration};
     use tracing::info;
 
-    use crate::common::{new_proposer, TestEnvironment};
+    use alloy_primitives::U256;
+    use alloy_provider::Provider;
+    use fault_proof::backup::ProposerBackup;
+
+    use crate::common::TestEnvironment;
+
+    // Keep confirmation boundaries fixed while constructing and restoring the backup.
+    async fn stop_interval_mining(env: &TestEnvironment) -> Result<()> {
+        let _: serde_json::Value =
+            env.anvil.provider.raw_request("evm_setIntervalMining".into(), [0u64]).await?;
+        let _: serde_json::Value =
+            env.anvil.provider.raw_request("evm_setAutomine".into(), [true]).await?;
+        // Games must be newer than the registry retirement timestamp set during deployment.
+        env.warp_time(1).await?;
+        Ok(())
+    }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn test_proposer_backup_persistence() -> Result<()> {
@@ -161,17 +221,7 @@ mod integration {
         let backup_path = backup_dir.path().join("proposer_backup.json");
 
         // Phase 1: Start proposer with backup enabled
-        let proposer = Arc::new(
-            new_proposer(
-                &env.rpc_config,
-                env.private_keys.proposer,
-                &env.deployed.anchor_state_registry,
-                &env.deployed.factory,
-                env.game_type,
-                Some(backup_path.clone()),
-            )
-            .await?,
-        );
+        let proposer = Arc::new(env.new_proposer_with_options(Some(backup_path.clone()), 0).await?);
 
         let proposer_clone = proposer.clone();
         let proposer_handle = tokio::spawn(async move { proposer_clone.run().await });
@@ -194,17 +244,8 @@ mod integration {
         proposer_handle.abort();
 
         // Phase 2: Restart and verify backup load
-        let proposer2 = Arc::new(
-            new_proposer(
-                &env.rpc_config,
-                env.private_keys.proposer,
-                &env.deployed.anchor_state_registry,
-                &env.deployed.factory,
-                env.game_type,
-                Some(backup_path.clone()),
-            )
-            .await?,
-        );
+        let proposer2 =
+            Arc::new(env.new_proposer_with_options(Some(backup_path.clone()), 0).await?);
 
         proposer2.try_init().await?;
 
@@ -218,6 +259,226 @@ mod integration {
         );
 
         info!("Backup persistence test complete");
+        Ok(())
+    }
+
+    /// Tests that backup-restored games above the pinned latest index are pruned during
+    /// sync, while older games survive.
+    ///
+    /// Deterministic setup: create game 0, mine an empty L1 block, create game 1. Then
+    /// restart from backup with sync_l1_confirmations=1 so the pinned block is between
+    /// game 0 and game 1. Game 0 should survive; game 1 should be pruned.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_backup_partial_prune_with_confirmations() -> Result<()> {
+        info!("=== Test: Backup Partial Prune With Confirmations ===");
+
+        let env = TestEnvironment::setup().await?;
+        stop_interval_mining(&env).await?;
+        let starting_l2_block = env.anvil.starting_l2_block_number;
+
+        let backup_dir = TempDir::new()?;
+        let backup_path = backup_dir.path().join("proposer_backup.json");
+
+        // Phase 1: Create two games with an empty L1 block between them.
+        let factory = env.factory()?;
+        let init_bond = factory.initBonds(env.game_type).call().await?;
+
+        // Game 0 at L1 block B.
+        let block_0 = starting_l2_block + 1;
+        let root_claim_0 = env.compute_output_root_at_block(block_0).await?;
+        env.create_game(root_claim_0, block_0, u32::MAX, init_bond).await?;
+        info!("✓ Created game 0 at L2 block {}", block_0);
+
+        // Mine an empty L1 block to create a gap.
+        env.warp_time(0).await?;
+
+        // Game 1 at L1 block B+2 (after the gap).
+        let block_1 = starting_l2_block + 2;
+        let root_claim_1 = env.compute_output_root_at_block(block_1).await?;
+        env.create_game(root_claim_1, block_1, 0, init_bond).await?;
+        info!("✓ Created game 1 at L2 block {}", block_1);
+
+        // Phase 2: Construct and save backup containing both games.
+        // We build the backup directly rather than running the proposer loop, so the
+        // backup content is deterministic and guaranteed to exist.
+        let proposer_phase2 =
+            Arc::new(env.new_proposer_with_options(Some(backup_path.clone()), 0).await?);
+        proposer_phase2.try_init().await?;
+        proposer_phase2.sync_state().await?;
+
+        let snapshot = proposer_phase2.state_snapshot().await;
+        assert_eq!(snapshot.games.len(), 2, "Both games should be cached");
+
+        // Save backup from real cached games (with correct on-chain addresses).
+        let game_0 = proposer_phase2.get_game(U256::from(0)).await.expect("game 0 in cache");
+        let game_1 = proposer_phase2.get_game(U256::from(1)).await.expect("game 1 in cache");
+
+        let backup = ProposerBackup::new(
+            Some(U256::from(1)), // cursor at game 1
+            vec![game_0, game_1],
+            None, // no anchor yet
+        );
+        backup.save(&backup_path)?;
+        info!("Phase 2: backup saved with {} games", snapshot.games.len());
+
+        // Phase 3: Restart from backup with confirmations=1.
+        // latest is the block containing game 1. latest-1 is the gap block,
+        // where only game 0 exists in the factory.
+        let proposer3 =
+            Arc::new(env.new_proposer_with_options(Some(backup_path.clone()), 1).await?);
+        proposer3.try_init().await?;
+
+        // Verify: backup was restored with both games before sync prunes.
+        let snapshot_restored = proposer3.state_snapshot().await;
+        assert_eq!(
+            snapshot_restored.games.len(),
+            2,
+            "Both games should be restored from backup before sync"
+        );
+
+        proposer3.sync_state().await?;
+
+        let snapshot_after = proposer3.state_snapshot().await;
+        info!("Phase 3: {} games after sync with confirmations=1", snapshot_after.games.len());
+
+        // Game 0 should survive (exists at pinned block).
+        assert_eq!(snapshot_after.games.len(), 1, "Only game 0 should survive");
+        assert!(
+            snapshot_after.games.iter().any(|(idx, _)| *idx == U256::from(0)),
+            "Game 0 should be retained"
+        );
+
+        // Canonical head should be game 0, not game 1.
+        assert_eq!(
+            snapshot_after.canonical_head_index,
+            Some(U256::from(0)),
+            "Canonical head should be game 0"
+        );
+
+        info!("Backup partial prune test complete");
+        Ok(())
+    }
+
+    /// Tests that backup restore with pinned block having zero games clears all state.
+    ///
+    /// Saves a backup containing a game, then restarts at the block before its creation.
+    /// The contracts already exist at that block, but the factory contains no games.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_backup_restore_pinned_block_no_games() -> Result<()> {
+        info!("=== Test: Backup Restore With Pinned Block Having Zero Games ===");
+
+        let env = TestEnvironment::setup().await?;
+        stop_interval_mining(&env).await?;
+        let starting_l2_block = env.anvil.starting_l2_block_number;
+
+        let backup_dir = TempDir::new()?;
+        let backup_path = backup_dir.path().join("proposer_backup.json");
+
+        // Phase 1: Create a game on-chain and sync it into the proposer.
+        let factory = env.factory()?;
+        let init_bond = factory.initBonds(env.game_type).call().await?;
+        let block = starting_l2_block + 1;
+        let root_claim = env.compute_output_root_at_block(block).await?;
+        env.create_game(root_claim, block, u32::MAX, init_bond).await?;
+        info!("✓ Created game 0");
+
+        let proposer_phase1 =
+            Arc::new(env.new_proposer_with_options(Some(backup_path.clone()), 0).await?);
+        proposer_phase1.try_init().await?;
+        proposer_phase1.sync_state().await?;
+        let game_0 = proposer_phase1.get_game(U256::from(0)).await.expect("game 0 in cache");
+
+        // Phase 2: Save backup with real game data.
+        let backup = ProposerBackup::new(Some(U256::from(0)), vec![game_0], None);
+        backup.save(&backup_path)?;
+
+        // Phase 3: Pin before game creation, after the factory and registry were deployed.
+        let proposer = Arc::new(env.new_proposer_with_options(Some(backup_path.clone()), 1).await?);
+        proposer.try_init().await?;
+
+        // Verify: backup was restored with game 0.
+        let snapshot_restored = proposer.state_snapshot().await;
+        assert_eq!(snapshot_restored.games.len(), 1, "Game 0 should be restored from backup");
+
+        proposer.sync_state().await?;
+
+        let snapshot = proposer.state_snapshot().await;
+        assert!(snapshot.games.is_empty(), "Games should be empty");
+        assert!(snapshot.anchor_index.is_none(), "Anchor should be None");
+        assert!(snapshot.canonical_head_index.is_none(), "Canonical head should be None");
+        // Note: canonical_head_l2_block is intentionally not asserted — current semantics
+        // only clear canonical_head_index, not the stored baseline L2 block.
+
+        info!("Backup restore pinned block no games test complete");
+        Ok(())
+    }
+
+    /// Tests that games pruned due to confirmation lag are rediscovered once confirmed.
+    ///
+    /// With sync_l1_confirmations=1, the first sync pins to the block before game creation
+    /// — cache is empty and cursor is reset. After mining one more block, the second sync
+    /// pins to the game creation block and rediscovers the game.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn test_backup_prune_then_rediscover_after_confirmation() -> Result<()> {
+        info!("=== Test: Prune Then Rediscover After Confirmation ===");
+
+        let env = TestEnvironment::setup().await?;
+        stop_interval_mining(&env).await?;
+        let starting_l2_block = env.anvil.starting_l2_block_number;
+
+        let backup_dir = TempDir::new()?;
+        let backup_path = backup_dir.path().join("proposer_backup.json");
+
+        // Create game 0 on-chain.
+        let factory = env.factory()?;
+        let init_bond = factory.initBonds(env.game_type).call().await?;
+        let block_0 = starting_l2_block + 1;
+        let root_claim = env.compute_output_root_at_block(block_0).await?;
+        env.create_game(root_claim, block_0, u32::MAX, init_bond).await?;
+        info!("✓ Created game 0 at L2 block {}", block_0);
+
+        // Sync game 0 into proposer and save real backup.
+        let proposer_setup =
+            Arc::new(env.new_proposer_with_options(Some(backup_path.clone()), 0).await?);
+        proposer_setup.try_init().await?;
+        proposer_setup.sync_state().await?;
+        let game_0 = proposer_setup.get_game(U256::from(0)).await.expect("game 0");
+
+        let backup = ProposerBackup::new(Some(U256::from(0)), vec![game_0], None);
+        backup.save(&backup_path)?;
+
+        // Restart with confirmations=1. Latest is the game creation block,
+        // so pinned = latest - 1 = block before game 0. Game gets pruned.
+        let proposer = Arc::new(env.new_proposer_with_options(Some(backup_path.clone()), 1).await?);
+        proposer.try_init().await?;
+
+        let snapshot_restored = proposer.state_snapshot().await;
+        assert_eq!(snapshot_restored.games.len(), 1, "Game 0 restored from backup");
+
+        proposer.sync_state().await?;
+
+        let snapshot_pruned = proposer.state_snapshot().await;
+        assert!(snapshot_pruned.games.is_empty(), "Game 0 pruned (not yet confirmed)");
+        assert!(snapshot_pruned.canonical_head_index.is_none(), "No canonical head");
+
+        // Mine one empty block so pinned = latest - 1 = game creation block.
+        env.warp_time(0).await?;
+
+        proposer.sync_state().await?;
+
+        let snapshot_rediscovered = proposer.state_snapshot().await;
+        assert_eq!(
+            snapshot_rediscovered.games.len(),
+            1,
+            "Game 0 should be rediscovered after confirmation"
+        );
+        assert_eq!(
+            snapshot_rediscovered.canonical_head_index,
+            Some(U256::from(0)),
+            "Canonical head should be game 0"
+        );
+
+        info!("Prune then rediscover test complete");
         Ok(())
     }
 }

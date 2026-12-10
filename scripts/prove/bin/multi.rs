@@ -1,5 +1,5 @@
-// Deeply nested async future (proposer proving path + SP1 cluster proof types)
-// exceeds the default recursion limit of 128 when computing its layout.
+// Deeply nested async future from the SP1 cluster proof types exceeds the
+// default recursion limit of 128 when computing its layout.
 #![recursion_limit = "256"]
 
 use anyhow::{Context, Result};
@@ -8,6 +8,7 @@ use op_succinct_host_utils::{
     block_range::get_validated_block_range,
     fetcher::OPSuccinctDataFetcher,
     host::OPSuccinctHost,
+    l1_selection::L1BlockSelectionConfig,
     network::{build_network_prover_from_env, parse_fulfillment_strategy},
     proof_cache::save_range_proof,
     stats::ExecutionStats,
@@ -40,27 +41,26 @@ async fn main() -> Result<()> {
     // place, before the first config read. Fail-closed on any resolution problem.
     op_succinct_config_kms::init_startup_config()?;
 
-    let data_fetcher = OPSuccinctDataFetcher::new_with_rollup_config().await?;
+    let l1_selection = L1BlockSelectionConfig::from_env()?;
+    let data_fetcher =
+        OPSuccinctDataFetcher::new_with_rollup_config_and_l1_selection(l1_selection).await?;
 
     let host = initialize_host(Arc::new(data_fetcher.clone()));
 
-    // If the end block is provided, check that it is less than the latest finalized block. If the
-    // end block is not provided, use the latest finalized block.
-    let (l2_start_block, l2_end_block) = get_validated_block_range(
-        host.as_ref(),
-        &data_fetcher,
-        args.start,
-        args.end,
-        args.default_range,
-    )
-    .await?;
+    data_fetcher.validate_l1_selection().await?;
+
+    // Bound the requested range by the maximum provable L2 block for the L1 selection.
+    let (l2_start_block, l2_end_block) =
+        get_validated_block_range(&data_fetcher, args.start, args.end, args.default_range).await?;
 
     let l2_chain_id = data_fetcher.get_l2_chain_id().await?;
+
+    let l1_head = data_fetcher.calculate_safe_l1_head(l2_end_block, args.safe_db_fallback).await?;
 
     // Helper closure to generate stdin (runs witness generation and converts to SP1Stdin)
     let generate_stdin = || async {
         let host_args =
-            host.fetch(l2_start_block, l2_end_block, None, args.safe_db_fallback).await?;
+            host.fetch(l2_start_block, l2_end_block, Some(l1_head), args.safe_db_fallback).await?;
         debug!("Host args: {:?}", host_args);
 
         let start_time = Instant::now();
@@ -73,7 +73,7 @@ async fn main() -> Result<()> {
         // Save to cache if enabled
         if args.cache {
             let cache_path =
-                save_stdin_to_cache(l2_chain_id, l2_start_block, l2_end_block, &stdin)?;
+                save_stdin_to_cache(l2_chain_id, l2_start_block, l2_end_block, l1_head, &stdin)?;
             info!("Saved stdin to cache: {}", cache_path.display());
         }
 
@@ -82,7 +82,7 @@ async fn main() -> Result<()> {
 
     // Check cache first if enabled (with graceful fallback)
     let (sp1_stdin, witness_generation_duration) = if args.cache {
-        match load_stdin_from_cache(l2_chain_id, l2_start_block, l2_end_block) {
+        match load_stdin_from_cache(l2_chain_id, l2_start_block, l2_end_block, l1_head) {
             Ok(Some(stdin)) => {
                 info!("Loaded stdin from cache");
                 (stdin, Duration::ZERO)

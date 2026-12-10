@@ -17,7 +17,7 @@ OKX 生产环境运行在受限网络中（防火墙、NAT、代理层）。原�
 
 ## Decision
 
-**所有 sp1-* 和 slop-* crate 必须打 patch 指向 OKX fork: `github.com/okx/sp1#feat/gateway-proxy-v6.1.0`。**
+**所有 sp1-* 和 slop-* crate 必须打 patch 指向 OKX fork: `github.com/okx/sp1`，当前锁定 rev `514492efc03da1bd5559f92379742a17ed19d136`（分支 `xl/upstream-merge/sp1-v6.10.0`，SP1 v6.10.0 + gateway patch）。**
 
 Cargo.toml `[patch.crates-io]` 中共 patch 了 **46 个 crate**（sp1-sdk、sp1-prover、slop-basefold 等全部依赖）。此规则在 `knowledge-base.md` 和 `pitfalls/dependencies.md` 中以 [Rule] 标记强制执行。
 

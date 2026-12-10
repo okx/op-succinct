@@ -2,13 +2,14 @@
 name = "op-succinct-proof-utils"
 version.workspace = true
 license.workspace = true
+publish.workspace = true
 edition.workspace = true
 
 [dependencies]
 
 # local
-# op-succinct-celestia-host-utils excluded (not used by XLayer)
-# op-succinct-eigenda-host-utils excluded (not used by XLayer)
+op-succinct-client-utils.workspace = true
+# op-succinct-altda/celestia/eigenda-host-utils excluded (not used by XLayer)
 op-succinct-elfs.workspace = true
 op-succinct-ethereum-host-utils = { workspace = true, optional = true }
 op-succinct-host-utils.workspace = true
@@ -21,6 +22,8 @@ sp1-cluster-common.workspace = true
 sp1-cluster-utils.workspace = true
 
 # general
+alloy-primitives.workspace = true
+bincode.workspace = true
 anyhow.workspace = true
 cfg-if.workspace = true
 serde.workspace = true
@@ -30,5 +33,5 @@ tracing.workspace = true
 
 [features]
 default = ["ethereum"]
-# celestia/eigenda features excluded (DA backends not used by XLayer)
+# altda/celestia/eigenda features excluded (DA backends not used by XLayer)
 ethereum = ["op-succinct-ethereum-host-utils"]

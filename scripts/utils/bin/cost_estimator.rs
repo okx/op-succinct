@@ -1,6 +1,7 @@
-use anyhow::Result;
+use alloy_primitives::B256;
+use anyhow::{ensure, Context, Result};
 use clap::Parser;
-use futures::StreamExt;
+use futures::{StreamExt, TryStreamExt};
 use log::info;
 use op_succinct_host_utils::{
     block_range::{
@@ -9,12 +10,37 @@ use op_succinct_host_utils::{
     },
     fetcher::OPSuccinctDataFetcher,
     host::OPSuccinctHost,
+    l1_selection::L1BlockSelectionConfig,
     stats::ExecutionStats,
     witness_cache::{load_stdin_from_cache, save_stdin_to_cache},
     witness_generation::WitnessGenerator,
 };
-use op_succinct_proof_utils::{get_range_elf_embedded, initialize_host};
+use op_succinct_proof_utils::{
+    execution::validate_range_execution, get_range_elf_embedded, initialize_host,
+};
 use op_succinct_scripts::HostExecutorArgs;
+
+// Cost-estimator-specific CLI args. Wraps `HostExecutorArgs` and adds the estimator-only
+// `--no-safe-head-split` and `--l1-head` flags so unrelated host binaries (e.g. `multi`,
+// `gen-sp1-test-artifacts`) don't advertise flags they ignore.
+#[derive(Debug, Clone, Parser)]
+#[command(about = "Estimate OP Succinct execution costs over an L2 block range")]
+struct CostEstimatorArgs {
+    #[command(flatten)]
+    host: HostExecutorArgs,
+    /// Bypass span-batch-aligned splitting even when SafeDB is active. Forces the basic
+    /// fixed-size splitter so the range is partitioned solely by `--batch-size`. Useful for
+    /// estimating per-segment cost as the proposer sees it (one zkVM execution per
+    /// `RANGE_SPLIT_COUNT` segment) rather than per span batch.
+    #[arg(long)]
+    no_safe_head_split: bool,
+    /// L1 head block hash to derive the L2 range from. When set, it is used directly instead of
+    /// looking it up via the op-node safeDB, so a caller that already knows the L1 head can skip
+    /// the safeDB binary search (and the `--safe-db-fallback` timestamp estimation). This matches
+    /// the fault-proof proposer, which anchors each range to the L1 head committed on-chain.
+    #[arg(long)]
+    l1_head: Option<B256>,
+}
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use sp1_sdk::{
     blocking::{CpuProver, Prover},
@@ -24,9 +50,17 @@ use std::{
     cmp::{max, min},
     fs::{self, OpenOptions},
     io::Seek,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
+
+fn cost_estimator_l1_selection(has_explicit_l1_head: bool) -> Result<L1BlockSelectionConfig> {
+    if has_explicit_l1_head {
+        Ok(L1BlockSelectionConfig::default())
+    } else {
+        L1BlockSelectionConfig::from_env()
+    }
+}
 
 /// Run the zkVM execution process for each split range in parallel. Writes the execution stats for
 /// each block range to a CSV file after each execution completes (not guaranteed to be in order).
@@ -35,42 +69,38 @@ async fn execute_blocks_and_write_stats_csv<H>(
     host_args: &[H::Args],
     ranges: Vec<SpanBatchRange>,
     l2_chain_id: u64,
-    start: u64,
-    end: u64,
+    data_fetcher: &OPSuccinctDataFetcher,
+    report_path: &Path,
     cache_enabled: bool,
 ) -> Result<()>
 where
     H: OPSuccinctHost,
 {
-    let data_fetcher = OPSuccinctDataFetcher::new_with_rollup_config().await?;
-
     // Fetch all of the execution stats block ranges in parallel.
     let block_data = futures::stream::iter(ranges.clone())
         .map(|range| async {
             let block_data = data_fetcher
                 .get_l2_block_data_range(range.start, range.end)
                 .await
-                .expect("Failed to fetch block data range.");
-            (range, block_data)
+                .context("Failed to fetch block data range")?;
+            let starting_output_root = data_fetcher
+                .get_l2_output_root(range.start)
+                .await
+                .context("Failed to fetch expected starting L2 output")?;
+            let output_root = data_fetcher
+                .get_l2_output_root(range.end)
+                .await
+                .context("Failed to fetch expected L2 output")?;
+            Ok::<_, anyhow::Error>((range, block_data, starting_output_root, output_root))
         })
         .buffered(15)
-        .collect::<Vec<_>>()
-        .await;
+        .try_collect::<Vec<_>>()
+        .await?;
 
-    let cargo_metadata = cargo_metadata::MetadataCommand::new().exec().unwrap();
-    let root_dir = PathBuf::from(cargo_metadata.workspace_root);
-    let report_path =
-        root_dir.join(format!("execution-reports/{l2_chain_id}/{start}-{end}-report.csv"));
-    // Create the parent directory if it doesn't exist
     if let Some(parent) = report_path.parent() {
-        if !parent.exists() {
-            fs::create_dir_all(parent).unwrap();
-        }
+        fs::create_dir_all(parent)?;
     }
-
-    // Create an empty file since canonicalize requires the path to exist
-    fs::File::create(&report_path).unwrap();
-    let report_path = report_path.canonicalize().unwrap();
+    fs::File::create(report_path)?;
 
     // Run the host tasks in parallel using join_all
     let handles = host_args.iter().zip(ranges.iter()).map(|(host_args, range)| {
@@ -78,10 +108,10 @@ where
         let host = host.clone();
         let start = range.start;
         let end = range.end;
+        let cache_head = host.get_l1_head_hash(&host_args).filter(|_| cache_enabled);
         tokio::spawn(async move {
-            // Try loading SP1Stdin from cache
-            if cache_enabled {
-                match load_stdin_from_cache(l2_chain_id, start, end) {
+            if let Some(l1_head) = cache_head {
+                match load_stdin_from_cache(l2_chain_id, start, end, l1_head) {
                     Ok(Some(stdin)) => {
                         info!("Loaded stdin from cache for range {}-{}", start, end);
                         return stdin;
@@ -98,8 +128,10 @@ where
             let stdin = host.witness_generator().get_sp1_stdin(witness_data).unwrap();
 
             // Save SP1Stdin to cache
-            if cache_enabled {
-                if let Ok(cache_path) = save_stdin_to_cache(l2_chain_id, start, end, &stdin) {
+            if let Some(l1_head) = cache_head {
+                if let Ok(cache_path) =
+                    save_stdin_to_cache(l2_chain_id, start, end, l1_head, &stdin)
+                {
                     info!("Saved stdin to cache: {}", cache_path.display());
                 }
             }
@@ -118,49 +150,47 @@ where
 
     // Execute the program for each block range in parallel.
     // CpuProver creates its own tokio runtime, so run it outside the async context.
-    let report_path_clone = report_path.clone();
+    let report_path_clone = report_path.to_owned();
     tokio::task::spawn_blocking(move || {
         let prover = CpuProver::new();
-        execution_inputs.into_par_iter().for_each(|(sp1_stdin, (range, block_data))| {
-            let result = prover
-                .execute(Elf::Static(get_range_elf_embedded()), sp1_stdin)
-                .deferred_proof_verification(false)
-                .run();
+        execution_inputs.into_par_iter().try_for_each(
+            |(sp1_stdin, (range, block_data, starting_output_root, output_root))| {
+                let (public_values, report) = prover
+                    .execute(Elf::Static(get_range_elf_embedded()), sp1_stdin)
+                    .calculate_gas(true)
+                    .deferred_proof_verification(false)
+                    .run()
+                    .with_context(|| {
+                        format!("Failed to execute blocks {}-{}", range.start, range.end)
+                    })?;
 
-            if let Some(err) = result.as_ref().err() {
-                log::warn!(
-                    "Failed to execute blocks {:?} - {:?} because of {:?}. Reduce your `batch-size` if you're running into OOM issues on SP1.",
-                    range.start,
+                validate_range_execution(
+                    &public_values,
+                    &report,
                     range.end,
-                    err
-                );
-                return;
-            }
+                    starting_output_root,
+                    output_root,
+                )?;
+                let execution_stats = ExecutionStats::new(0, &block_data, &report, 0, 0);
 
-            let (_, report) = result.unwrap();
+                let mut file =
+                    OpenOptions::new().read(true).append(true).open(&report_path_clone).unwrap();
 
-            let execution_stats = ExecutionStats::new(0, &block_data, &report, 0, 0);
+                // Writes the headers only if the file is empty.
+                let needs_header = file.seek(std::io::SeekFrom::End(0)).unwrap() == 0;
 
-            let mut file = OpenOptions::new()
-                .read(true)
-                .append(true)
-                .open(&report_path_clone)
-                .unwrap();
+                let mut csv_writer =
+                    csv::WriterBuilder::new().has_headers(needs_header).from_writer(file);
 
-            // Writes the headers only if the file is empty.
-            let needs_header = file.seek(std::io::SeekFrom::End(0)).unwrap() == 0;
-
-            let mut csv_writer = csv::WriterBuilder::new()
-                .has_headers(needs_header)
-                .from_writer(file);
-
-            csv_writer
-                .serialize(execution_stats.clone())
-                .expect("Failed to write execution stats to CSV.");
-            csv_writer.flush().expect("Failed to flush CSV writer.");
-        });
+                csv_writer
+                    .serialize(execution_stats.clone())
+                    .expect("Failed to write execution stats to CSV.");
+                csv_writer.flush().expect("Failed to flush CSV writer.");
+                Ok::<_, anyhow::Error>(())
+            },
+        )
     })
-    .await?;
+    .await??;
 
     info!("Execution is complete.");
 
@@ -226,7 +256,10 @@ fn aggregate_execution_stats(
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args = HostExecutorArgs::parse();
+    let args = CostEstimatorArgs::parse();
+    let no_safe_head_split = args.no_safe_head_split;
+    let l1_head = args.l1_head;
+    let args = args.host;
 
     dotenv::from_path(&args.env_file).ok();
     utils::setup_logger();
@@ -235,34 +268,39 @@ async fn main() -> Result<()> {
     // place, before the first config read. Fail-closed on any resolution problem.
     op_succinct_config_kms::init_startup_config()?;
 
-    let data_fetcher = OPSuccinctDataFetcher::new_with_rollup_config().await?;
+    let l1_selection = cost_estimator_l1_selection(l1_head.is_some())?;
+    let data_fetcher =
+        OPSuccinctDataFetcher::new_with_rollup_config_and_l1_selection(l1_selection).await?;
     let l2_chain_id = data_fetcher.get_l2_chain_id().await?;
 
     // Get the host CLIs in order, in parallel.
     let host = initialize_host(Arc::new(data_fetcher.clone()));
 
+    data_fetcher.validate_l1_selection().await?;
+
     let (l2_start_block, l2_end_block) = if args.rolling {
         info!("Using rolling block range");
-        get_rolling_block_range(host.as_ref(), &data_fetcher, args.default_range).await?
+        get_rolling_block_range(&data_fetcher, args.default_range).await?
     } else {
         info!("Using validated block range");
-        get_validated_block_range(
-            host.as_ref(),
-            &data_fetcher,
-            args.start,
-            args.end,
-            args.default_range,
-        )
-        .await?
+        get_validated_block_range(&data_fetcher, args.start, args.end, args.default_range).await?
     };
 
-    // Check if the safeDB is activated on the L2 node. If it is, we use the safeHead based range
-    // splitting algorithm. Otherwise, we use the simple range splitting algorithm.
-    let safe_db_activated = data_fetcher.is_safe_db_activated().await?;
-
-    let split_ranges = if safe_db_activated {
-        split_range_based_on_safe_heads(l2_start_block, l2_end_block, args.effective_batch_size())
-            .await?
+    // Pick the splitter. With --no-safe-head-split the caller wants the basic fixed-size splitter
+    // regardless, so skip the is_safe_db_activated() probe entirely: that probe queries the op-node
+    // safeDB (optimism_safeHeadAtL1Block), which may be disabled or unreachable, and there is no
+    // reason to touch it on a path that will not use safeHead-aligned splitting. Otherwise probe,
+    // and use the basic splitter when the safeDB is not active.
+    let split_ranges = if no_safe_head_split {
+        split_range_basic(l2_start_block, l2_end_block, args.effective_batch_size())
+    } else if data_fetcher.is_safe_db_activated().await? {
+        split_range_based_on_safe_heads(
+            &data_fetcher,
+            l2_start_block,
+            l2_end_block,
+            args.effective_batch_size(),
+        )
+        .await?
     } else {
         split_range_basic(l2_start_block, l2_end_block, args.effective_batch_size())
     };
@@ -271,7 +309,7 @@ async fn main() -> Result<()> {
 
     let host_args = futures::stream::iter(split_ranges.iter())
         .map(|range| async {
-            host.fetch(range.start, range.end, None, args.safe_db_fallback)
+            host.fetch(range.start, range.end, l1_head, args.safe_db_fallback)
                 .await
                 .expect("Failed to get host CLI args")
         })
@@ -279,23 +317,21 @@ async fn main() -> Result<()> {
         .collect::<Vec<_>>()
         .await;
 
+    let cargo_metadata = cargo_metadata::MetadataCommand::new().exec()?;
+    let root_dir = PathBuf::from(cargo_metadata.workspace_root);
+    let report_path = root_dir.join(format!(
+        "execution-reports/{l2_chain_id}/{l2_start_block}-{l2_end_block}-report.csv"
+    ));
     execute_blocks_and_write_stats_csv(
         host,
         &host_args,
         split_ranges,
         l2_chain_id,
-        l2_start_block,
-        l2_end_block,
+        &data_fetcher,
+        &report_path,
         args.cache,
     )
     .await?;
-
-    // Get the path to the execution report CSV file.
-    let cargo_metadata = cargo_metadata::MetadataCommand::new().exec().unwrap();
-    let root_dir = PathBuf::from(cargo_metadata.workspace_root);
-    let report_path = root_dir.join(format!(
-        "execution-reports/{l2_chain_id}/{l2_start_block}-{l2_end_block}-report.csv"
-    ));
 
     // Read the execution stats from the CSV file and aggregate them to output to the user.
     let mut final_execution_stats = Vec::new();
@@ -304,6 +340,13 @@ async fn main() -> Result<()> {
         let stats: ExecutionStats = result?;
         final_execution_stats.push(stats);
     }
+
+    let executed_blocks: u64 = final_execution_stats.iter().map(|stats| stats.nb_blocks).sum();
+    ensure!(
+        executed_blocks == l2_end_block - l2_start_block,
+        "Executed {executed_blocks} blocks, expected {}",
+        l2_end_block - l2_start_block
+    );
 
     println!("Wrote execution stats to {}", report_path.display());
 
@@ -315,4 +358,21 @@ async fn main() -> Result<()> {
     );
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use op_succinct_host_utils::l1_selection::{L1_BLOCK_TAG_ENV, L1_CONFIRMATIONS_ENV};
+
+    #[test]
+    fn explicit_l1_head_ignores_non_default_l1_selection_env() {
+        std::env::set_var(L1_BLOCK_TAG_ENV, "safe");
+        std::env::set_var(L1_CONFIRMATIONS_ENV, "4");
+        let l1_selection = cost_estimator_l1_selection(true).unwrap();
+        std::env::remove_var(L1_BLOCK_TAG_ENV);
+        std::env::remove_var(L1_CONFIRMATIONS_ENV);
+
+        assert_eq!(l1_selection, L1BlockSelectionConfig::default());
+    }
 }
