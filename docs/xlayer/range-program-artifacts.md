@@ -10,8 +10,8 @@ The previous record (okx/optimism `a492b62b` alignment, XLOP-1247) is in git his
 
 | File | Size (bytes) | SHA256 |
 |---|---|---|
-| `elf/range-elf-embedded` | 7,577,328 | `a3c3991b077fadf7744cdf37e92f2d0e8aeef0d20ddac1969438a07e79ec833b` |
-| `elf/aggregation-elf` | 729,464 | `7b72f1777322edc1b4416555753d7b4b35dd3faff1b842473148714672043fb6` |
+| `elf/range-elf-embedded` | 7,552,336 | `5602215d96fdb0a6ba23d582464d5af80da1066901f3c3b2682657f21aaf02b5` |
+| `elf/aggregation-elf` | 731,032 | `1facf787e4984cbd3457fc6404322a259b463d331cda12066acc31c6a1370b45` |
 
 Both files are ELF64 little-endian RISC-V objects (SP1 guest programs).
 
@@ -26,10 +26,11 @@ v4.10.0 ELFs (built against `kona-client/v1.8.0`, revm 42) match the guest sourc
 | Input | Value |
 |---|---|
 | okx/optimism (Kona, op-alloy, alloy-op-evm, op-revm) | `f3c48c1da1119dcacdd824798737b26e3998a1e2` |
+| Alloy | every alloy 2.x crate at 2.5.0 (aligned to okx/optimism `f3c48c1d`'s `Cargo.lock`) |
 | Execution crates | `revm` 43.0.3, `revm-precompile` 43.0.3, `alloy-evm` 0.39.0, `op-revm` 20.0.0, `alloy-op-evm` 0.32.0 |
 | SP1 guest crates | `sp1-zkvm` / `sp1-lib` 6.10.0 (crates.io); all other sp1-*/slop-* from okx/sp1 `514492efc03da1bd5559f92379742a17ed19d136` |
 | sp1-patches | sha2 0.10.9/0.11.0, substrate-bn r1, k256, p256, tiny-keccak — the `*-sp1-6.10.0` tags in `Cargo.toml` |
-| `Cargo.lock` SHA256 used for the build | `17f00eaa2edf9b04f16aae78a64a89e4041c8a6f4511d5b68181b5e365c9995c` |
+| `Cargo.lock` SHA256 used for the build | `a79388b6385d5414434e61d5044d141f251dfddb496392f80d7b60e42ca9782d` |
 
 ## 3. Provenance — how the committed bytes were built
 
@@ -80,7 +81,7 @@ Measured with `cargo build --release -p op-succinct-scripts --bin config --locke
 | ELF set | Range vkey commitment (`hash_bytes`) | Aggregation vkey (`bytes32`) |
 |---|---|---|
 | Previous XLayer files (XLOP-1247) | `0x45bd1547534cb6093b6606765fd91a7f15def34f7b21932e0e3aeef348cb0455` | `0x00756250376ecfc39574a2bd675181d8984b3f74db78aaee1494e9ecb4ab1fe9` |
-| Current committed files (§1) | `0x37a39cd75ea2ec882832830b5d06b58d110dd0fb2d198b8578c886911c826dd6` | `0x0061054229f4f9682f5a589028e0a3c4434c483d69e2ca64e8221d4d8c67ca20` |
+| Current committed files (§1) | `0x73c2732c53f27a746257ba300dabb9ab42fe8cc2403e0c460f85a1f03fc9733a` | `0x003bf9678889c718e8d76223bd8ceac839791b53eb0f0cb8ad6734cec4c0322c` |
 
 Both keys rotate. `contracts/testnet/opsuccinctfdgconfig.json` (a repository-tracked testnet
 deployment input read by `DeployOPSuccinctLiteTestnet.s.sol`) has its `rangeVkeyCommitment` and
