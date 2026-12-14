@@ -1,13 +1,21 @@
-//! [`PrecompileProvider`] for FPVM-accelerated OP Stack precompiles.
+//! [`PrecompileProvider`] serving the node's `XLayerPrecompiles` set in the zkVM, with cycle
+//! tracking.
 
-use alloc::string::String;
+use alloc::{format, string::String};
+use alloy_evm::{
+    precompiles::{Precompile, PrecompileInput, PrecompilesMap},
+    Database, EvmInternals,
+};
+use alloy_op_evm::XLayerPrecompiles;
 use alloy_primitives::{map::AddressSet, Address};
-use op_revm::{precompiles::OpPrecompiles, OpSpecId};
+use op_revm::{xlayer_config::XLayerConfigSnapshot, OpSpecId};
 use revm::{
-    context::{Cfg, ContextTr},
+    context::{Block, Cfg, ContextTr, LocalContextTr, Transaction},
     context_interface::JournalTr,
-    handler::{precompile_output_to_interpreter_result, EthPrecompiles, PrecompileProvider},
-    interpreter::{CallInput, CallInputs, InterpreterResult},
+    handler::{precompile_output_to_interpreter_result, PrecompileProvider},
+    interpreter::{CallInputs, InterpreterResult},
+    precompile::PrecompileError,
+    Context, Journal,
 };
 #[cfg(any(test, target_os = "zkvm"))]
 use revm_precompile::PrecompileId;
@@ -64,54 +72,74 @@ fn get_precompile_tracker_name(id: &PrecompileId) -> Option<&'static str> {
 }
 
 /// The ZKVM-cycle-tracking precompiles.
+///
+/// The precompile set is the node's `XLayerPrecompiles` set (alloy-op-evm), built from the same
+/// `(spec, XLayerConfig snapshot)` the node uses, so the proof program serves exactly the
+/// precompiles the node executed: the OP baseline plus the X Layer ones (XLayerConfig, the
+/// ecrecover policy, ML-DSA-65, SLH-DSA-SHA2-128s) as enabled by the config.
 #[derive(Debug)]
 pub struct OpZkvmPrecompiles {
-    /// The default [`EthPrecompiles`] provider.
-    inner: EthPrecompiles,
+    /// The `XLayer` precompile set for [`Self::spec`] and [`Self::config`].
+    inner: PrecompilesMap,
     /// The [`OpSpecId`] of the precompiles.
     spec: OpSpecId,
+    /// The block-scoped `XLayer` config the set was built from.
+    config: Option<XLayerConfigSnapshot>,
 }
 
 impl OpZkvmPrecompiles {
-    /// Create a new precompile provider with the given [`OpSpecId`].
+    /// Create the precompile provider for `spec` and the block's `XLayer` config snapshot.
+    #[inline]
+    pub fn new(spec: OpSpecId, config: Option<&XLayerConfigSnapshot>) -> Self {
+        Self {
+            inner: XLayerPrecompiles::new(spec, config).into_inner(),
+            spec,
+            config: config.cloned(),
+        }
+    }
+
+    /// Create the precompile provider for `spec` without an `XLayer` config snapshot, i.e. the
+    /// OP baseline plus the always-present XLayerConfig precompile.
     #[inline]
     pub fn new_with_spec(spec: OpSpecId) -> Self {
-        let precompiles = OpPrecompiles::new_with_spec(spec).precompiles();
-
-        Self { inner: EthPrecompiles { precompiles, spec: spec.into_eth_spec() }, spec }
+        Self::new(spec, None)
     }
 }
 
-impl<CTX> PrecompileProvider<CTX> for OpZkvmPrecompiles
+// `XLayerPrecompiles` contains stateful precompiles (the ecrecover policy and XLayerConfig), which
+// need `EvmInternals` and therefore the concrete revm `Context`, as in alloy-evm's
+// `PrecompilesMap` provider.
+impl<BLOCK, TX, CFG, DB, CHAIN> PrecompileProvider<Context<BLOCK, TX, CFG, DB, Journal<DB>, CHAIN>>
+    for OpZkvmPrecompiles
 where
-    CTX: ContextTr<Cfg: Cfg<Spec = OpSpecId>>,
+    BLOCK: Block,
+    TX: Transaction,
+    CFG: Cfg<Spec = OpSpecId>,
+    DB: Database,
 {
     type Output = InterpreterResult;
 
     #[inline]
-    fn set_spec(&mut self, spec: <CTX::Cfg as Cfg>::Spec) -> bool {
+    fn set_spec(&mut self, spec: CFG::Spec) -> bool {
         if spec == self.spec {
             return false;
         }
-        *self = Self::new_with_spec(spec);
+        *self = Self::new(spec, self.config.as_ref());
         true
     }
 
-    // NOTE: This `run` mirrors the canonical `EthPrecompiles::run` in
-    // revm-handler v15.0.0 / op-revm v15.0.0, with cycle-tracker prints
-    // wrapped around `precompile.execute()` for the zkVM target. Keep the
-    // body in sync when bumping revm-handler / op-revm — see
-    // https://github.com/bluealloy/revm/blob/9bc0c04fda0891e0e8d2e2a6dfd0af81c2af18c4/crates/handler/src/precompile_provider.rs#L99-L160
+    // NOTE: This `run` mirrors alloy-evm's `PrecompilesMap::run` (alloy-evm 0.36), which the node
+    // uses, with cycle-tracker prints wrapped around the call for the zkVM target, plus the
+    // canonical op-revm handling of top-level halt messages. Keep the body in sync when bumping
+    // alloy-evm / op-revm.
     #[inline]
     fn run(
         &mut self,
-        context: &mut CTX,
+        context: &mut Context<BLOCK, TX, CFG, DB, Journal<DB>, CHAIN>,
         inputs: &CallInputs,
     ) -> Result<Option<Self::Output>, String> {
-        // Bail before materializing input bytes when the call is not to a
-        // precompile; this mirrors canonical revm and keeps the
-        // non-precompile call path cheap in the zkVM.
-        let Some(precompile) = self.inner.precompiles.get(&inputs.bytecode_address) else {
+        // Bail before materializing input bytes when the call is not to a precompile.
+        let Some(precompile) = self.inner.get(&inputs.bytecode_address) else {
             return Ok(None);
         };
 
@@ -119,42 +147,40 @@ where
         // from patched crypto crates ([patch.crates-io] in workspace
         // Cargo.toml); the wrapper only adds cycle-tracker prints.
         #[cfg(target_os = "zkvm")]
-        let tracker_name = get_precompile_tracker_name(precompile.id());
+        let tracker_name = get_precompile_tracker_name(precompile.precompile_id());
 
-        use revm::context::LocalContextTr;
-        let exec_result = {
-            // SP1 program builds pull in `winnow`, which implements
-            // `AsRef<{BStr,Bytes}> for [u8]`, making `r.as_ref()` ambiguous
-            // in the riscv32 target. `Option::as_deref` is unambiguous
-            // because it knows the `Deref::Target = [u8]`, so we keep this
-            // shape rather than the literal canonical revm form.
-            let shared_buffer;
-            let input_bytes = match &inputs.input {
-                CallInput::SharedBuffer(range) => {
-                    shared_buffer = context.local().shared_memory_buffer_slice(range.clone());
-                    shared_buffer.as_deref().unwrap_or(&[])
-                }
-                CallInput::Bytes(bytes) => bytes.0.iter().as_slice(),
-            };
+        let output = {
+            let (block, tx, cfg, journal, _, local) = context.all_mut();
 
             #[cfg(target_os = "zkvm")]
             if let Some(name) = tracker_name {
                 println!("cycle-tracker-report-start: precompile-{}", name);
             }
 
-            let exec_result = precompile.execute(input_bytes, inputs.gas_limit, inputs.reservoir);
+            let output = precompile.call(PrecompileInput {
+                data: inputs.input.as_bytes_local(local).as_ref(),
+                gas: inputs.gas_limit,
+                reservoir: inputs.reservoir,
+                caller: inputs.caller,
+                value: inputs.call_value(),
+                is_static: inputs.is_static,
+                internals: EvmInternals::new(journal, block, cfg, tx),
+                target_address: inputs.target_address,
+                bytecode_address: inputs.bytecode_address,
+            });
 
             #[cfg(target_os = "zkvm")]
             if let Some(name) = tracker_name {
                 println!("cycle-tracker-report-end: precompile-{}", name);
             }
 
-            exec_result
+            // Only fatal precompile errors come back as `Err`; non-fatal halts
+            // (OOG, invalid input) are carried inside the output's `status`.
+            output.map_err(|e| match e {
+                PrecompileError::Fatal(e) => e,
+                PrecompileError::FatalAny(e) => format!("{e:?}"),
+            })?
         };
-
-        // Only fatal precompile errors come back as `Err`; non-fatal halts
-        // (OOG, invalid input) are carried inside the output's `status`.
-        let output = exec_result.map_err(|e| e.to_string())?;
 
         // Persist a top-level (depth == 1) non-OOG halt message into the local
         // context so it surfaces as the call's output — matches canonical op-revm.
@@ -166,21 +192,21 @@ where
 
         // Map PrecompileOutput -> InterpreterResult via the canonical revm
         // helper: it spends all gas on halt/error and records regular cost on
-        // success/revert. Reusing it (rather than hand-rolling the mapping) keeps
-        // gas accounting in lockstep with op-revm — the previous inlined version
-        // left gas unspent on error, so ZKVM results diverged from canonical.
+        // success/revert, keeping gas accounting in lockstep with the node.
         let result = precompile_output_to_interpreter_result(output, inputs.gas_limit);
         Ok(Some(result))
     }
 
     #[inline]
     fn warm_addresses(&self) -> &AddressSet {
-        self.inner.warm_addresses()
+        PrecompileProvider::<Context<BLOCK, TX, CFG, DB, Journal<DB>, CHAIN>>::warm_addresses(
+            &self.inner,
+        )
     }
 
     #[inline]
     fn contains(&self, address: &Address) -> bool {
-        self.inner.contains(address)
+        self.inner.get(address).is_some()
     }
 }
 
@@ -189,10 +215,12 @@ mod tests {
     use super::*;
     use alloc::vec::Vec;
     use alloy_primitives::{Bytes, B256, U256};
-    use op_revm::{precompiles::bn254_pair, DefaultOp as _, OpContext};
+    use op_revm::{
+        precompiles::{bn254_pair, OpPrecompiles},
+        DefaultOp as _, OpContext,
+    };
     use revm::{
         bytecode::Bytecode,
-        context::LocalContextTr as _,
         database::EmptyDB,
         handler::PrecompileProvider,
         interpreter::{CallInput, CallScheme, CallValue, InstructionResult},
@@ -506,48 +534,45 @@ mod tests {
         }
     }
 
+    /// Without an `XLayer` config the set is the canonical OP set plus the always-present
+    /// XLayerConfig precompile, i.e. exactly the node's `XLayerPrecompiles` set.
     #[test]
-    fn test_zkvm_precompiles_match_op_revm_precompiles() {
+    fn test_zkvm_precompiles_match_node_precompiles() {
+        use op_revm::xlayer_config::XLAYER_CONFIG_ADDRESS;
+
         for spec in ALL_OP_SPECS {
             let op_precompiles = OpPrecompiles::new_with_spec(spec);
             let zkvm_precompiles = OpZkvmPrecompiles::new_with_spec(spec);
+            let node_precompiles = XLayerPrecompiles::new(spec, None).into_inner();
 
-            let op_addresses: Vec<_> =
+            let mut expected: Vec<_> =
                 <OpPrecompiles as PrecompileProvider<TestContext>>::warm_addresses(&op_precompiles)
                     .iter()
                     .copied()
                     .collect();
-            let zkvm_addresses: Vec<_> =
-                <OpZkvmPrecompiles as PrecompileProvider<TestContext>>::warm_addresses(
-                    &zkvm_precompiles,
-                )
-                .iter()
-                .copied()
-                .collect();
+            assert!(!expected.contains(&XLAYER_CONFIG_ADDRESS), "{spec:?}");
+            expected.push(XLAYER_CONFIG_ADDRESS);
+            expected.sort();
 
-            assert_eq!(
-                zkvm_addresses.len(),
-                op_addresses.len(),
-                "ZKVM and canonical OP precompile counts must match for {spec:?}",
-            );
+            let mut zkvm_addresses: Vec<_> = <OpZkvmPrecompiles as PrecompileProvider<
+                TestContext,
+            >>::warm_addresses(&zkvm_precompiles)
+            .iter()
+            .copied()
+            .collect();
+            zkvm_addresses.sort();
+            let mut node_addresses: Vec<_> = node_precompiles.addresses().copied().collect();
+            node_addresses.sort();
 
-            for address in &op_addresses {
+            assert_eq!(zkvm_addresses, expected, "canonical OP set + XLayerConfig for {spec:?}");
+            assert_eq!(zkvm_addresses, node_addresses, "node XLayerPrecompiles set for {spec:?}");
+            for address in &expected {
                 assert!(
                     <OpZkvmPrecompiles as PrecompileProvider<TestContext>>::contains(
                         &zkvm_precompiles,
                         address,
                     ),
-                    "ZKVM precompiles missing canonical OP precompile {address:?} for {spec:?}",
-                );
-            }
-
-            for address in &zkvm_addresses {
-                assert!(
-                    <OpPrecompiles as PrecompileProvider<TestContext>>::contains(
-                        &op_precompiles,
-                        address,
-                    ),
-                    "ZKVM precompiles contain non-canonical OP precompile {address:?} for {spec:?}",
+                    "ZKVM precompiles missing {address:?} for {spec:?}",
                 );
             }
         }
@@ -711,5 +736,264 @@ mod tests {
             cycle_tracker::keys::KZG_EVAL,
             format!("{}{}", cycle_tracker::PREFIX, cycle_tracker::names::KZG_EVAL)
         );
+    }
+
+    // ===== XLayer precompile tests =====
+    //
+    // The proof program must serve exactly the node's `XLayerPrecompiles` set. These tests pin
+    // the provider to the node's `PrecompilesMap` for the X Layer post-quantum precompiles.
+
+    mod xlayer {
+        use super::*;
+        use crate::precompiles::factory::load_xlayer_evm_config;
+        use alloy_evm::{Evm, EvmFactory};
+        use alloy_op_evm::{OpEvmFactory, OpTx};
+        use alloy_primitives::address;
+        use libcrux_ml_dsa::ml_dsa_65::portable;
+        use op_revm::{
+            xlayer_config::{
+                XLayerConfigSnapshot, FEATURE_CONFIG_ENABLED, FEATURE_ML_DSA, FEATURE_SLH_DSA,
+                FEATURE_WORDS_LABEL, LEGACY_FEATURE_BITS, XLAYER_CONFIG_STATE,
+            },
+            xlayer_eoa_policy::XLAYER_DEVNET_CHAIN_ID,
+        };
+        use revm::{
+            context::{BlockEnv, CfgEnv},
+            database::InMemoryDB,
+            primitives::keccak256,
+        };
+
+        /// alloy-op-evm `ML_DSA_PRECOMPILE_ADDRESS` (crate-private there).
+        const ML_DSA: Address = address!("0x786c617965720000000000000000000000000100");
+        /// alloy-op-evm `SLH_DSA_PRECOMPILE_ADDRESS` (crate-private there).
+        const SLH_DSA: Address = address!("0x786c617965720000000000000000000000000101");
+
+        const ML_DSA_PK_LEN: usize = 1952;
+        const SLH_DSA_INPUT_LEN: usize = 32 + 32 + 7856;
+
+        fn config(bits: &[usize]) -> XLayerConfigSnapshot {
+            let word = bits.iter().fold(U256::ZERO, |w, bit| w | (U256::from(1u8) << *bit));
+            XLayerConfigSnapshot { feature_words: alloc::vec![word], ..Default::default() }
+        }
+
+        /// Runs `call` through both the node's precompile map and the zkVM provider, built from
+        /// the same `(spec, config)`, and asserts identical results and halt contexts.
+        fn assert_matches_node(
+            spec: OpSpecId,
+            config: Option<&XLayerConfigSnapshot>,
+            call: &CallInputs,
+        ) -> Option<InterpreterResult> {
+            let mut node_ctx = create_test_context();
+            let mut node = XLayerPrecompiles::new(spec, config).into_inner();
+            let node_result = node.run(&mut node_ctx, call);
+            let node_halt = node_ctx.local_mut().take_precompile_error_context();
+
+            let mut zkvm_ctx = create_test_context();
+            let mut zkvm = OpZkvmPrecompiles::new(spec, config);
+            let zkvm_result = zkvm.run(&mut zkvm_ctx, call);
+            let zkvm_halt = zkvm_ctx.local_mut().take_precompile_error_context();
+
+            assert_eq!(zkvm_result, node_result, "{spec:?} at {:?}", call.bytecode_address);
+            assert_eq!(zkvm_halt, node_halt, "{spec:?} at {:?}", call.bytecode_address);
+            zkvm_result.unwrap()
+        }
+
+        fn ml_dsa_input(message: &[u8], tamper: bool) -> Bytes {
+            let key_pair = portable::generate_key_pair([42; 32]);
+            let signature = portable::sign(&key_pair.signing_key, message, &[], [0; 32]).unwrap();
+            let mut input = Vec::new();
+            input.extend_from_slice(key_pair.verification_key.as_slice());
+            assert_eq!(input.len(), ML_DSA_PK_LEN);
+            input.extend_from_slice(signature.as_slice());
+            input.extend_from_slice(message);
+            if tamper {
+                *input.last_mut().unwrap() ^= 1;
+            }
+            input.into()
+        }
+
+        fn last_byte(result: &InterpreterResult) -> u8 {
+            assert_eq!(result.output.len(), 32, "{result:?}");
+            result.output[31]
+        }
+
+        #[test]
+        fn pq_precompiles_follow_xlayer_config() {
+            let enabled = config(&[FEATURE_ML_DSA, FEATURE_SLH_DSA]);
+            let disabled = config(&[]);
+            for spec in ALL_OP_SPECS {
+                let with = OpZkvmPrecompiles::new(spec, Some(&enabled));
+                let node = XLayerPrecompiles::new(spec, Some(&enabled)).into_inner();
+                for address in [ML_DSA, SLH_DSA] {
+                    assert!(with.inner.get(&address).is_some(), "{spec:?} {address:?}");
+                    assert!(node.get(&address).is_some(), "{spec:?} {address:?}");
+                }
+                let mut zkvm_addresses: Vec<_> = with.inner.addresses().copied().collect();
+                let mut node_addresses: Vec<_> = node.addresses().copied().collect();
+                zkvm_addresses.sort();
+                node_addresses.sort();
+                assert_eq!(zkvm_addresses, node_addresses, "{spec:?}");
+
+                for config in [Some(&disabled), None] {
+                    let without = OpZkvmPrecompiles::new(spec, config);
+                    for address in [ML_DSA, SLH_DSA] {
+                        assert!(without.inner.get(&address).is_none(), "{spec:?} {address:?}");
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn set_spec_keeps_xlayer_config() {
+            let enabled = config(&[FEATURE_ML_DSA, FEATURE_SLH_DSA]);
+            let mut precompiles = OpZkvmPrecompiles::new(OpSpecId::JOVIAN, Some(&enabled));
+            assert!(PrecompileProvider::<TestContext>::set_spec(&mut precompiles, OpSpecId::KARST));
+            assert_eq!(precompiles.spec, OpSpecId::KARST);
+            assert!(precompiles.inner.get(&ML_DSA).is_some());
+            assert!(precompiles.inner.get(&SLH_DSA).is_some());
+        }
+
+        #[test]
+        fn ml_dsa_matches_node() {
+            let enabled = config(&[FEATURE_ML_DSA]);
+            let message = [0x5a; 32];
+            for spec in [OpSpecId::JOVIAN, OpSpecId::KARST] {
+                // Valid signature: returns 1, charges 9000 + 6 * 1 word.
+                let call = create_call_inputs(ML_DSA, ml_dsa_input(&message, false), 100_000);
+                let result = assert_matches_node(spec, Some(&enabled), &call).unwrap();
+                assert_eq!(last_byte(&result), 1);
+                assert_eq!(result.gas.total_gas_spent(), 9_006);
+
+                // Tampered message: returns 0 with the same gas.
+                let call = create_call_inputs(ML_DSA, ml_dsa_input(&message, true), 100_000);
+                let result = assert_matches_node(spec, Some(&enabled), &call).unwrap();
+                assert_eq!(last_byte(&result), 0);
+                assert_eq!(result.gas.total_gas_spent(), 9_006);
+
+                // Short input: returns 0 and charges the base gas.
+                let call = create_call_inputs(ML_DSA, Bytes::from_static(&[1]), 100_000);
+                let result = assert_matches_node(spec, Some(&enabled), &call).unwrap();
+                assert_eq!(last_byte(&result), 0);
+                assert_eq!(result.gas.total_gas_spent(), 9_000);
+
+                // Out of gas: halts like the node.
+                let call = create_call_inputs(ML_DSA, ml_dsa_input(&message, false), 9_005);
+                let result = assert_matches_node(spec, Some(&enabled), &call).unwrap();
+                assert!(result.result.is_halt(), "{result:?}");
+
+                // Disabled by config: not a precompile on either side.
+                let call = create_call_inputs(ML_DSA, ml_dsa_input(&message, false), 100_000);
+                assert!(assert_matches_node(spec, Some(&config(&[])), &call).is_none());
+            }
+        }
+
+        #[test]
+        fn slh_dsa_matches_node() {
+            let enabled = config(&[FEATURE_SLH_DSA]);
+            for spec in [OpSpecId::JOVIAN, OpSpecId::KARST] {
+                // Well-formed length but an invalid signature: runs the full verifier, returns 0.
+                let call = create_call_inputs(
+                    SLH_DSA,
+                    Bytes::from(vec![0x11; SLH_DSA_INPUT_LEN]),
+                    1_000_000,
+                );
+                let result = assert_matches_node(spec, Some(&enabled), &call).unwrap();
+                assert_eq!(last_byte(&result), 0);
+
+                // Wrong length.
+                let call = create_call_inputs(SLH_DSA, Bytes::from_static(&[1, 2, 3]), 1_000_000);
+                let result = assert_matches_node(spec, Some(&enabled), &call).unwrap();
+                assert_eq!(last_byte(&result), 0);
+
+                // Out of gas.
+                let call =
+                    create_call_inputs(SLH_DSA, Bytes::from(vec![0x11; SLH_DSA_INPUT_LEN]), 1_000);
+                let result = assert_matches_node(spec, Some(&enabled), &call).unwrap();
+                assert!(result.result.is_halt(), "{result:?}");
+            }
+        }
+
+        /// The stateful X Layer precompiles (XLayerConfig and the ecrecover policy) run through
+        /// `EvmInternals` exactly as on the node.
+        #[test]
+        fn stateful_xlayer_precompiles_match_node() {
+            use op_revm::xlayer_config::{FEATURE_ECRECOVER_POLICY, XLAYER_CONFIG_ADDRESS};
+
+            let configs = [
+                None,
+                Some(config(&[])),
+                Some(config(&[FEATURE_ECRECOVER_POLICY, FEATURE_ML_DSA])),
+            ];
+            let inputs = [Bytes::new(), Bytes::from(vec![0u8; 128]), Bytes::from(vec![0x42u8; 68])];
+            for spec in [OpSpecId::JOVIAN, OpSpecId::KARST] {
+                for config in &configs {
+                    for address in [XLAYER_CONFIG_ADDRESS, *secp256k1::ECRECOVER.address()] {
+                        for input in &inputs {
+                            let call = create_call_inputs(address, input.clone(), 100_000);
+                            assert_matches_node(spec, config.as_ref(), &call);
+                        }
+                    }
+                }
+            }
+        }
+
+        fn devnet_env(spec: OpSpecId) -> alloy_evm::EvmEnv<OpSpecId> {
+            let mut cfg = CfgEnv::new_with_spec(spec);
+            cfg.chain_id = XLAYER_DEVNET_CHAIN_ID;
+            alloy_evm::EvmEnv::new(cfg, BlockEnv { gas_limit: 30_000_000, ..Default::default() })
+        }
+
+        /// The zkVM factory loads the same chain context (XLayerConfig snapshot) and precompile
+        /// set as the node's `OpEvmFactory`.
+        #[test]
+        fn factory_matches_node_chain_context_and_precompiles() {
+            let enabled_word =
+                U256::from(1u8) << FEATURE_CONFIG_ENABLED | U256::from(1u8) << FEATURE_ML_DSA;
+            let mut configured = InMemoryDB::default();
+            configured
+                .insert_account_storage(
+                    XLAYER_CONFIG_STATE,
+                    U256::from_be_bytes(keccak256(FEATURE_WORDS_LABEL).0),
+                    enabled_word,
+                )
+                .unwrap();
+
+            for (db, chain_id, expect_ml, expect_slh) in [
+                // Config not enabled: legacy defaults, which include both PQ precompiles.
+                (InMemoryDB::default(), XLAYER_DEVNET_CHAIN_ID, true, true),
+                // Config enabled with only ML-DSA.
+                (configured, XLAYER_DEVNET_CHAIN_ID, true, false),
+                // Not an X Layer chain: OP baseline only.
+                (InMemoryDB::default(), 10, false, false),
+            ] {
+                let mut env = devnet_env(OpSpecId::KARST);
+                env.cfg_env.chain_id = chain_id;
+
+                let node = OpEvmFactory::<OpTx>::default().create_evm(db.clone(), env.clone());
+                let zkvm = ZkvmOpEvmFactory::new().create_evm(db.clone(), env);
+
+                let node_ctx = node.ctx();
+                let zkvm_ctx = zkvm.ctx();
+                assert_eq!(
+                    zkvm_ctx.chain.xlayer_config, node_ctx.chain.xlayer_config,
+                    "{chain_id}"
+                );
+
+                let node_precompiles = Evm::precompiles(&node);
+                let zkvm_precompiles = &Evm::precompiles(&zkvm).inner;
+                assert_eq!(
+                    zkvm_precompiles.addresses().collect::<Vec<_>>(),
+                    node_precompiles.addresses().collect::<Vec<_>>(),
+                    "{chain_id}"
+                );
+                assert_eq!(zkvm_precompiles.get(&ML_DSA).is_some(), expect_ml, "{chain_id}");
+                assert_eq!(zkvm_precompiles.get(&SLH_DSA).is_some(), expect_slh, "{chain_id}");
+
+                let mut db = db;
+                let loaded = load_xlayer_evm_config(&mut db, chain_id).xlayer_config;
+                assert_eq!(loaded, node_ctx.chain.xlayer_config);
+            }
+            assert_eq!(LEGACY_FEATURE_BITS & (1 << FEATURE_ML_DSA), 1 << FEATURE_ML_DSA);
+        }
     }
 }

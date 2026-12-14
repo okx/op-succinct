@@ -42,3 +42,7 @@ spin.workspace = true
 # kzg
 kzg-rs.workspace = true
 cfg-if.workspace = true
+
+[dev-dependencies]
+# Signs ML-DSA-65 test inputs; same pinned version as alloy-op-evm.
+libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"] }
