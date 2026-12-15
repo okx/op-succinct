@@ -26,9 +26,8 @@ pub use custom::CustomCrypto;
 mod factory;
 pub use factory::ZkvmOpEvmFactory;
 
-/// Tracker names for accelerated precompiles.
-/// These names are used in cycle-tracker-report events and must match
-/// the keys expected by stats.rs and validity/src/types.rs.
+/// Names and report keys for tracked precompiles. Host execution stats and validity metrics
+/// use these keys to read their respective counters.
 pub mod cycle_tracker {
     /// Prefix for all precompile cycle tracker keys.
     pub const PREFIX: &str = "precompile-";
@@ -41,6 +40,8 @@ pub mod cycle_tracker {
         pub const EC_RECOVER: &str = "ec-recover";
         pub const P256_VERIFY: &str = "p256-verify";
         pub const KZG_EVAL: &str = "kzg-eval";
+        pub const ML_DSA_VERIFY: &str = "ml-dsa-verify";
+        pub const SLH_DSA_VERIFY: &str = "slh-dsa-verify";
     }
 
     /// Full cycle tracker keys (with "precompile-" prefix).
@@ -52,11 +53,13 @@ pub mod cycle_tracker {
         pub const EC_RECOVER: &str = "precompile-ec-recover";
         pub const P256_VERIFY: &str = "precompile-p256-verify";
         pub const KZG_EVAL: &str = "precompile-kzg-eval";
+        pub const ML_DSA_VERIFY: &str = "precompile-ml-dsa-verify";
+        pub const SLH_DSA_VERIFY: &str = "precompile-slh-dsa-verify";
     }
 }
 
 /// Get the cycle tracker name for a precompile by its ID.
-/// Returns None if the precompile is not accelerated/tracked.
+/// Returns None if the precompile has no tracker.
 #[cfg(any(test, target_os = "zkvm"))]
 #[inline]
 fn get_precompile_tracker_name(id: &PrecompileId) -> Option<&'static str> {
@@ -67,6 +70,15 @@ fn get_precompile_tracker_name(id: &PrecompileId) -> Option<&'static str> {
         PrecompileId::EcRec => Some(cycle_tracker::names::EC_RECOVER),
         PrecompileId::P256Verify => Some(cycle_tracker::names::P256_VERIFY),
         PrecompileId::KzgPointEvaluation => Some(cycle_tracker::names::KZG_EVAL),
+        PrecompileId::Custom(name) => match name.as_ref() {
+            alloy_op_evm::xlayer_precompiles::ML_DSA_PRECOMPILE_ID => {
+                Some(cycle_tracker::names::ML_DSA_VERIFY)
+            }
+            alloy_op_evm::xlayer_precompiles::SLH_DSA_PRECOMPILE_ID => {
+                Some(cycle_tracker::names::SLH_DSA_VERIFY)
+            }
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -476,6 +488,22 @@ mod tests {
     }
 
     #[test]
+    fn test_precompile_tracker_name_ml_dsa_and_slh_dsa() {
+        assert_eq!(
+            get_precompile_tracker_name(&PrecompileId::custom(
+                alloy_op_evm::xlayer_precompiles::ML_DSA_PRECOMPILE_ID
+            )),
+            Some(cycle_tracker::names::ML_DSA_VERIFY)
+        );
+        assert_eq!(
+            get_precompile_tracker_name(&PrecompileId::custom(
+                alloy_op_evm::xlayer_precompiles::SLH_DSA_PRECOMPILE_ID
+            )),
+            Some(cycle_tracker::names::SLH_DSA_VERIFY)
+        );
+    }
+
+    #[test]
     fn test_unknown_precompile_returns_none() {
         // SHA256 is a precompile but not accelerated/tracked
         assert_eq!(get_precompile_tracker_name(&PrecompileId::Sha256), None);
@@ -692,6 +720,8 @@ mod tests {
             cycle_tracker::keys::EC_RECOVER,
             cycle_tracker::keys::P256_VERIFY,
             cycle_tracker::keys::KZG_EVAL,
+            cycle_tracker::keys::ML_DSA_VERIFY,
+            cycle_tracker::keys::SLH_DSA_VERIFY,
         ];
 
         for key in &expected_keys {
@@ -736,6 +766,12 @@ mod tests {
             cycle_tracker::keys::KZG_EVAL,
             format!("{}{}", cycle_tracker::PREFIX, cycle_tracker::names::KZG_EVAL)
         );
+        for (key, name) in [
+            (cycle_tracker::keys::ML_DSA_VERIFY, cycle_tracker::names::ML_DSA_VERIFY),
+            (cycle_tracker::keys::SLH_DSA_VERIFY, cycle_tracker::names::SLH_DSA_VERIFY),
+        ] {
+            assert_eq!(key, format!("{}{}", cycle_tracker::PREFIX, name));
+        }
     }
 
     // ===== XLayer precompile tests =====
@@ -745,7 +781,6 @@ mod tests {
 
     mod xlayer {
         use super::*;
-        use crate::precompiles::factory::load_xlayer_evm_config;
         use alloy_evm::{Evm, EvmFactory};
         use alloy_op_evm::{OpEvmFactory, OpTx};
         use alloy_primitives::address;
@@ -753,7 +788,7 @@ mod tests {
         use op_revm::{
             xlayer_config::{
                 XLayerConfigSnapshot, FEATURE_CONFIG_ENABLED, FEATURE_ML_DSA, FEATURE_SLH_DSA,
-                FEATURE_WORDS_LABEL, LEGACY_FEATURE_BITS, XLAYER_CONFIG_STATE,
+                FEATURE_WORDS_LABEL, XLAYER_CONFIG_STATE,
             },
             xlayer_eoa_policy::XLAYER_DEVNET_CHAIN_ID,
         };
@@ -970,30 +1005,85 @@ mod tests {
                 env.cfg_env.chain_id = chain_id;
 
                 let node = OpEvmFactory::<OpTx>::default().create_evm(db.clone(), env.clone());
-                let zkvm = ZkvmOpEvmFactory::new().create_evm(db.clone(), env);
-
-                let node_ctx = node.ctx();
-                let zkvm_ctx = zkvm.ctx();
-                assert_eq!(
-                    zkvm_ctx.chain.xlayer_config, node_ctx.chain.xlayer_config,
-                    "{chain_id}"
-                );
-
-                let node_precompiles = Evm::precompiles(&node);
-                let zkvm_precompiles = &Evm::precompiles(&zkvm).inner;
-                assert_eq!(
-                    zkvm_precompiles.addresses().collect::<Vec<_>>(),
-                    node_precompiles.addresses().collect::<Vec<_>>(),
-                    "{chain_id}"
-                );
-                assert_eq!(zkvm_precompiles.get(&ML_DSA).is_some(), expect_ml, "{chain_id}");
-                assert_eq!(zkvm_precompiles.get(&SLH_DSA).is_some(), expect_slh, "{chain_id}");
-
-                let mut db = db;
-                let loaded = load_xlayer_evm_config(&mut db, chain_id).xlayer_config;
-                assert_eq!(loaded, node_ctx.chain.xlayer_config);
+                let factory = ZkvmOpEvmFactory::new();
+                for zkvm in [
+                    factory.create_evm(db.clone(), env.clone()),
+                    factory.create_evm_with_inspector(db, env, revm::inspector::NoOpInspector {}),
+                ] {
+                    assert_eq!(zkvm.ctx().chain, node.ctx().chain, "{chain_id}");
+                    let node_precompiles = Evm::precompiles(&node);
+                    let zkvm_precompiles = &Evm::precompiles(&zkvm).inner;
+                    assert_eq!(
+                        zkvm_precompiles.addresses().collect::<Vec<_>>(),
+                        node_precompiles.addresses().collect::<Vec<_>>(),
+                        "{chain_id}"
+                    );
+                    assert_eq!(zkvm_precompiles.get(&ML_DSA).is_some(), expect_ml, "{chain_id}");
+                    assert_eq!(zkvm_precompiles.get(&SLH_DSA).is_some(), expect_slh, "{chain_id}");
+                }
             }
-            assert_eq!(LEGACY_FEATURE_BITS & (1 << FEATURE_ML_DSA), 1 << FEATURE_ML_DSA);
+        }
+
+        #[test]
+        fn factory_omits_xlayer_config_when_database_read_fails() {
+            use alloy_primitives::B256;
+            use revm::{
+                database::DBErrorMarker,
+                state::{AccountInfo, Bytecode},
+            };
+
+            #[derive(Debug)]
+            struct FailingDb;
+
+            #[derive(Debug)]
+            struct TestDbError;
+
+            impl core::fmt::Display for TestDbError {
+                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                    f.write_str("injected config database failure")
+                }
+            }
+
+            impl core::error::Error for TestDbError {}
+            impl DBErrorMarker for TestDbError {}
+
+            impl revm::Database for FailingDb {
+                type Error = TestDbError;
+
+                fn basic(&mut self, _: Address) -> Result<Option<AccountInfo>, Self::Error> {
+                    Err(TestDbError)
+                }
+
+                fn code_by_hash(&mut self, _: B256) -> Result<Bytecode, Self::Error> {
+                    Err(TestDbError)
+                }
+
+                fn storage(&mut self, _: Address, _: U256) -> Result<U256, Self::Error> {
+                    Err(TestDbError)
+                }
+
+                fn block_hash(&mut self, _: u64) -> Result<B256, Self::Error> {
+                    Err(TestDbError)
+                }
+            }
+
+            let env = devnet_env(OpSpecId::KARST);
+            let node = OpEvmFactory::<OpTx>::default().create_evm(FailingDb, env.clone());
+            let factory = ZkvmOpEvmFactory::new();
+            for zkvm in [
+                factory.create_evm(FailingDb, env.clone()),
+                factory.create_evm_with_inspector(
+                    FailingDb,
+                    env,
+                    revm::inspector::NoOpInspector {},
+                ),
+            ] {
+                assert_eq!(zkvm.ctx().chain, node.ctx().chain);
+                assert_eq!(zkvm.ctx().chain.xlayer_config, None);
+                let precompiles = &Evm::precompiles(&zkvm).inner;
+                assert!(precompiles.get(&ML_DSA).is_none());
+                assert!(precompiles.get(&SLH_DSA).is_none());
+            }
         }
     }
 }

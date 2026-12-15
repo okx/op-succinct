@@ -1,60 +1,22 @@
 //! [`EvmFactory`] implementation for the EVM in the ZKVM environment.
 
 use super::OpZkvmPrecompiles;
-use alloy_evm::{Database, EvmEnv, EvmFactory};
+use alloy_evm::{Database, Evm, EvmEnv, EvmFactory};
 use alloy_op_evm::{
     post_exec::{
         PostExecEvm, PostExecEvmFactoryHooks, PostExecExecutedTx, PostExecTxContext, WarmingState,
     },
-    OpEvm, OpEvmContext, OpTx, OpTxError,
+    OpEvm, OpEvmContext, OpEvmFactory, OpTx, OpTxError,
 };
-use alloy_primitives::U256;
 use op_revm::{
-    xlayer_config::{
-        read_config_snapshot, XLayerConfigSnapshot, FEATURE_CONFIG_ENABLED, LEGACY_FEATURE_BITS,
-    },
-    xlayer_eoa_policy::{XLAYER_DEVNET_CHAIN_ID, XLAYER_MAINNET_CHAIN_ID, XLAYER_TESTNET_CHAIN_ID},
-    L1BlockInfo, OpBuilder, OpHaltReason, OpSpecId, OpTransaction,
+    xlayer_config::XLayerConfigSnapshot, L1BlockInfo, OpBuilder, OpHaltReason, OpSpecId,
+    OpTransaction,
 };
 use revm::{
     context::{result::EVMError, BlockEnv, CfgEnv, DBErrorMarker},
     inspector::NoOpInspector,
     Context, Inspector, MainContext,
 };
-
-/// Loads the block-scoped `XLayer` chain context exactly as the node's `OpEvmFactory` does
-/// (`load_xlayer_evm_config` in alloy-op-evm): X Layer chains read the `XLayerConfig` snapshot from
-/// state, falling back to the legacy feature bits while the config is not enabled; a failed read
-/// leaves the snapshot unset, which makes every transaction fail as on the node. Other chains keep
-/// the default context.
-///
-/// Keep in sync with alloy-op-evm when bumping the okx/optimism dependency: the proof program must
-/// build the same chain context and precompile set as the node, or blocks that use an X Layer
-/// precompile replay to a different output root.
-pub(crate) fn load_xlayer_evm_config<DB: Database>(db: &mut DB, chain_id: u64) -> L1BlockInfo {
-    let mut chain = L1BlockInfo::default();
-    if !matches!(
-        chain_id,
-        XLAYER_DEVNET_CHAIN_ID | XLAYER_TESTNET_CHAIN_ID | XLAYER_MAINNET_CHAIN_ID
-    ) {
-        return chain;
-    }
-
-    let mut snapshot = match read_config_snapshot(db) {
-        Ok(snapshot) => snapshot,
-        Err(_) => {
-            chain.xlayer_config = None;
-            return chain;
-        }
-    };
-
-    if !snapshot.feature_enabled(FEATURE_CONFIG_ENABLED).0 {
-        snapshot.feature_words = alloc::vec![U256::from(LEGACY_FEATURE_BITS)];
-    }
-
-    chain.xlayer_config = Some(snapshot);
-    chain
-}
 
 /// Factory producing [`OpEvm`]s for the zkVM: the node's chain context and `XLayer` precompile
 /// set, with cycle tracking around precompile calls.
@@ -72,6 +34,15 @@ impl Default for ZkvmOpEvmFactory {
     fn default() -> Self {
         Self::new()
     }
+}
+
+// Run the node factory to inherit its chain context loading. This builds an extra node EVM
+// on each EVM creation, with unmeasured overhead.
+fn load_node_chain_context<DB: Database>(db: DB, input: &EvmEnv<OpSpecId>) -> (DB, L1BlockInfo) {
+    let node_evm = OpEvmFactory::<OpTx>::default().create_evm(db, input.clone());
+    let chain = node_evm.ctx().chain.clone();
+    let (db, _) = node_evm.finish();
+    (db, chain)
 }
 
 /// Bridges `ZkvmOpEvmFactory` into the `PostExecEvmFactoryAdapter` path used by kona's
@@ -130,11 +101,11 @@ impl EvmFactory for ZkvmOpEvmFactory {
 
     fn create_evm<DB: Database>(
         &self,
-        mut db: DB,
+        db: DB,
         input: EvmEnv<OpSpecId>,
     ) -> Self::Evm<DB, NoOpInspector> {
         let spec_id = input.cfg_env.spec;
-        let chain = load_xlayer_evm_config(&mut db, input.cfg_env.chain_id);
+        let (db, chain) = load_node_chain_context(db, &input);
         let precompiles = OpZkvmPrecompiles::new(spec_id, chain.xlayer_config.as_ref());
         OpEvm::new(
             Context::mainnet()
@@ -152,12 +123,12 @@ impl EvmFactory for ZkvmOpEvmFactory {
 
     fn create_evm_with_inspector<DB: Database, I: Inspector<OpEvmContext<DB>>>(
         &self,
-        mut db: DB,
+        db: DB,
         input: EvmEnv<OpSpecId>,
         inspector: I,
     ) -> Self::Evm<DB, I> {
         let spec_id = input.cfg_env.spec;
-        let chain = load_xlayer_evm_config(&mut db, input.cfg_env.chain_id);
+        let (db, chain) = load_node_chain_context(db, &input);
         let precompiles = OpZkvmPrecompiles::new(spec_id, chain.xlayer_config.as_ref());
         OpEvm::new(
             Context::mainnet()

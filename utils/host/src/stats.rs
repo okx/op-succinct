@@ -38,6 +38,12 @@ pub struct ExecutionStats {
     pub kzg_eval_cycles: u64,
     pub ec_recover_cycles: u64,
     pub p256_verify_cycles: u64,
+    /// Cycles spent in the X Layer ML-DSA-65 verification precompile.
+    #[serde(default)]
+    pub ml_dsa_verify_cycles: u64,
+    /// Cycles spent in the X Layer SLH-DSA-SHA2-128s verification precompile.
+    #[serde(default)]
+    pub slh_dsa_verify_cycles: u64,
 }
 
 /// Write a statistic to the formatter.
@@ -74,6 +80,8 @@ impl fmt::Display for ExecutionStats {
         write_stat(f, "KZG Eval Cycles", self.kzg_eval_cycles)?;
         write_stat(f, "EC Recover Cycles", self.ec_recover_cycles)?;
         write_stat(f, "P256 Verify Cycles", self.p256_verify_cycles)?;
+        write_stat(f, "ML-DSA Verify Cycles", self.ml_dsa_verify_cycles)?;
+        write_stat(f, "SLH-DSA Verify Cycles", self.slh_dsa_verify_cycles)?;
         writeln!(f, "+--------------------------------+---------------------------+")
     }
 }
@@ -123,6 +131,8 @@ impl ExecutionStats {
             kzg_eval_cycles: get_cycles(keys::KZG_EVAL),
             ec_recover_cycles: get_cycles(keys::EC_RECOVER),
             p256_verify_cycles: get_cycles(keys::P256_VERIFY),
+            ml_dsa_verify_cycles: get_cycles(keys::ML_DSA_VERIFY),
+            slh_dsa_verify_cycles: get_cycles(keys::SLH_DSA_VERIFY),
             nb_transactions,
             eth_gas_used: block_data.iter().map(|b| b.gas_used).sum(),
             l1_fees: block_data.iter().map(|b| b.total_l1_fees).sum(),
@@ -176,6 +186,26 @@ impl fmt::Display for MarkdownExecutionStats {
         write_stat(f, "BN Mul Cycles", self.0.bn_mul_cycles)?;
         write_stat(f, "KZG Eval Cycles", self.0.kzg_eval_cycles)?;
         write_stat(f, "EC Recover Cycles", self.0.ec_recover_cycles)?;
-        write_stat(f, "P256 Verify Cycles", self.0.p256_verify_cycles)
+        write_stat(f, "P256 Verify Cycles", self.0.p256_verify_cycles)?;
+        write_stat(f, "ML-DSA Verify Cycles", self.0.ml_dsa_verify_cycles)?;
+        write_stat(f, "SLH-DSA Verify Cycles", self.0.slh_dsa_verify_cycles)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Stats serialized before the post-quantum verifier counters existed still deserialize.
+    #[test]
+    fn stats_without_pq_cycle_fields_deserialize() {
+        let mut value = serde_json::to_value(ExecutionStats::default()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("ml_dsa_verify_cycles");
+        object.remove("slh_dsa_verify_cycles");
+
+        let stats: ExecutionStats = serde_json::from_value(value).unwrap();
+        assert_eq!(stats.ml_dsa_verify_cycles, 0);
+        assert_eq!(stats.slh_dsa_verify_cycles, 0);
     }
 }
