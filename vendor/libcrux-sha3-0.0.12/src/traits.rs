@@ -26,7 +26,7 @@ pub(crate) fn set_ij<const N: usize, T: KeccakItem<N>>(
 /// A Keccak Item for multiplexing arithmetic implementations.
 #[cfg_attr(hax, hax_lib::attributes)]
 pub(crate) trait KeccakItem<const N: usize>: Clone + Copy {
-    #[cfg(target_os = "zkvm")]
+    #[cfg(all(target_os = "zkvm", feature = "sp1-keccak"))]
     fn try_sp1_keccak_f1600(_state: &mut [Self; 25]) -> bool {
         false
     }

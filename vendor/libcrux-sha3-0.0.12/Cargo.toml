@@ -36,6 +36,9 @@ repository = "https://github.com/cryspen/libcrux"
 [features]
 simd128 = ["libcrux-intrinsics/simd128"]
 simd256 = ["libcrux-intrinsics/simd256"]
+# Opt-in: route the portable Keccak-f[1600] permutation to SP1's keccak_permute syscall
+# on the zkVM target. Off by default; native builds are unaffected either way.
+sp1-keccak = ["dep:sp1-keccak-bridge"]
 
 [lib]
 name = "libcrux_sha3"
@@ -89,5 +92,6 @@ check-cfg = [
 
 [target.'cfg(target_os = "zkvm")'.dependencies.sp1-keccak-bridge]
 path = "../sp1-keccak-bridge"
+optional = true
 
 [workspace]

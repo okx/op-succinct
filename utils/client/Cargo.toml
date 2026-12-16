@@ -43,6 +43,14 @@ spin.workspace = true
 kzg-rs.workspace = true
 cfg-if.workspace = true
 
+# Only used to toggle the `sp1-keccak` feature of the (workspace-patched) libcrux-sha3 that
+# ML-DSA-65 pulls in through alloy-op-evm; not referenced from code.
+libcrux-sha3 = { version = "=0.0.12", default-features = false, optional = true }
+
+[features]
+# Use the SP1 Keccak syscall for libcrux-sha3 (ML-DSA-65) in the zkVM. Off by default.
+sp1-keccak = ["dep:libcrux-sha3", "libcrux-sha3/sp1-keccak"]
+
 [dev-dependencies]
 # Signs ML-DSA-65 test inputs; same pinned version as alloy-op-evm.
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"] }
