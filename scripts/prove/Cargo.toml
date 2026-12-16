@@ -17,7 +17,7 @@ path = "bin/agg.rs"
 
 [[bin]]
 name = "verify_range"
-path = "bin/verify_range.rs"
+path = "tools/verify_range.rs"
 
 [dependencies]
 

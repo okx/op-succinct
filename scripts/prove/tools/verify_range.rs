@@ -33,12 +33,6 @@ struct Args {
 fn main() -> Result<()> {
     let args = Args::parse();
 
-    // Resolve any protected config supplied as a secret reference to plaintext, in
-    // place, before the first config read. Fail-closed on any resolution problem.
-    // This tool reads no config itself; the call keeps it consistent with the other
-    // entrypoints in this directory (enforced by utils/config-kms/tests/entrypoint_coverage.rs).
-    op_succinct_config_kms::init_startup_config()?;
-
     let prover = CpuProver::new();
 
     let t_setup = Instant::now();
