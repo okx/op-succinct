@@ -3,10 +3,11 @@
 use super::OpZkvmPrecompiles;
 use alloy_evm::{Database, EvmEnv, EvmFactory};
 use alloy_op_evm::{
+    load_xlayer_evm_config,
     post_exec::{PostExecEvmFactoryHooks, PostExecExecutedTx, PostExecTxContext, WarmingState},
     OpEvm, OpEvmContext, OpTx, OpTxError,
 };
-use op_revm::{L1BlockInfo, OpBuilder, OpHaltReason, OpSpecId, OpTransaction};
+use op_revm::{OpBuilder, OpHaltReason, OpSpecId, OpTransaction};
 use revm::{
     context::{result::EVMError, BlockEnv, CfgEnv, DBErrorMarker},
     inspector::NoOpInspector,
@@ -78,41 +79,43 @@ impl EvmFactory for ZkvmOpEvmFactory {
 
     fn create_evm<DB: Database>(
         &self,
-        db: DB,
+        mut db: DB,
         input: EvmEnv<OpSpecId>,
     ) -> Self::Evm<DB, NoOpInspector> {
-        let spec_id = input.cfg_env.spec;
+        let chain = load_xlayer_evm_config(&mut db, input.cfg_env.chain_id, input.block_env.number);
+        let precompiles = OpZkvmPrecompiles::new(input.cfg_env.spec, chain.xlayer_config.as_ref());
         OpEvm::new(
             Context::mainnet()
                 .with_tx(OpTx(OpTransaction::builder().build_fill()))
                 .with_cfg(CfgEnv::new_with_spec(OpSpecId::BEDROCK))
-                .with_chain(L1BlockInfo::default())
+                .with_chain(chain)
                 .with_db(db)
                 .with_block(input.block_env)
                 .with_cfg(input.cfg_env)
                 .build_op_with_inspector(NoOpInspector {})
-                .with_precompiles(OpZkvmPrecompiles::new_with_spec(spec_id)),
+                .with_precompiles(precompiles),
             false,
         )
     }
 
     fn create_evm_with_inspector<DB: Database, I: Inspector<OpEvmContext<DB>>>(
         &self,
-        db: DB,
+        mut db: DB,
         input: EvmEnv<OpSpecId>,
         inspector: I,
     ) -> Self::Evm<DB, I> {
-        let spec_id = input.cfg_env.spec;
+        let chain = load_xlayer_evm_config(&mut db, input.cfg_env.chain_id, input.block_env.number);
+        let precompiles = OpZkvmPrecompiles::new(input.cfg_env.spec, chain.xlayer_config.as_ref());
         OpEvm::new(
             Context::mainnet()
                 .with_tx(OpTx(OpTransaction::builder().build_fill()))
                 .with_cfg(CfgEnv::new_with_spec(OpSpecId::BEDROCK))
-                .with_chain(L1BlockInfo::default())
+                .with_chain(chain)
                 .with_db(db)
                 .with_block(input.block_env)
                 .with_cfg(input.cfg_env)
                 .build_op_with_inspector(inspector)
-                .with_precompiles(OpZkvmPrecompiles::new_with_spec(spec_id)),
+                .with_precompiles(precompiles),
             true,
         )
     }
