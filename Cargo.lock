@@ -6994,6 +6994,7 @@ dependencies = [
  "kona-protocol",
  "kzg-rs",
  "libcrux-ml-dsa",
+ "libcrux-sha3",
  "op-alloy-consensus",
  "op-revm",
  "revm",

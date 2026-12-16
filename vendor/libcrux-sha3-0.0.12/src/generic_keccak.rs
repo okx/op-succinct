@@ -237,7 +237,7 @@ impl<const N: usize, T: KeccakItem<N>> KeccakState<N, T> {
 
     #[inline(always)]
     fn keccakf1600(&mut self) {
-        #[cfg(target_os = "zkvm")]
+        #[cfg(all(target_os = "zkvm", feature = "sp1-keccak"))]
         if T::try_sp1_keccak_f1600(&mut self.st) {
             return;
         }

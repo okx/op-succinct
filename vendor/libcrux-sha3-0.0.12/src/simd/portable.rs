@@ -141,7 +141,7 @@ pub(crate) fn store_block<const RATE: usize>(
 
 #[cfg_attr(hax, hax_lib::attributes)]
 impl KeccakItem<1> for u64 {
-    #[cfg(target_os = "zkvm")]
+    #[cfg(all(target_os = "zkvm", feature = "sp1-keccak"))]
     #[inline(always)]
     fn try_sp1_keccak_f1600(state: &mut [Self; 25]) -> bool {
         sp1_keccak_bridge::permute(state);
