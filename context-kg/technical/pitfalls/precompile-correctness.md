@@ -4,9 +4,9 @@ description: "zkVM precompile correctness pitfalls — gas accounting, status cl
 ---
 # Precompile Correctness Pitfalls
 
-## Status-Based Result Classification
+## Do Not Reimplement the Node's Precompile Execution
 
-[Pitfall] `utils/client/src/precompiles/mod.rs`: `OpZkvmPrecompiles::run` uses a status-based result model (revm 38 / op-revm). Four outcome categories must all be mapped: (1) `is_success_or_revert() && !is_revert()` → `InstructionResult::Return`, (2) `is_revert()` → `InstructionResult::Revert`, (3) halt + `is_oog()` → `InstructionResult::PrecompileOOG`, (4) halt + `!is_oog()` → `InstructionResult::PrecompileError`. Missing any branch silently breaks proof correctness — the zkVM guest proof must reproduce the exact same state root as L1 execution. Trigger: future revm upgrade that adds new status categories. Correct approach: exhaustively match all status branches and add parity tests against `OpPrecompiles` for every `OpSpecId` variant.
-- **Module**: `utils/client/src/precompiles/mod.rs`
-- **Date**: 2026-06-29
-- **Hit count**: 1
+[Pitfall] `utils/client/src/precompiles/`: the proof program must execute precompiles exactly as the node. A copied `PrecompileProvider::run` (the former `OpZkvmPrecompiles`) drifted from the node's `PrecompilesMap::run`: it set a top-level precompile error context and mapped fatal errors differently, and every revm / alloy-evm bump required a manual re-sync. Correct approach: `ZkvmOpEvmFactory` builds the EVM with the node's `OpEvmFactory` and only wraps the tracked precompiles via `PrecompilesMap::map_precompiles` (`track_precompile_cycles`). The wrapper must keep the precompile ID and its caching behavior (stateful precompiles such as the XLayer ecrecover policy stay non-cacheable) and return the result unchanged; `tracking_keeps_node_precompiles` and `tracked_execution_matches_node` pin this against the node's map.
+- **Module**: `utils/client/src/precompiles/mod.rs`, `utils/client/src/precompiles/factory.rs`
+- **Date**: 2026-12-16
+- **Hit count**: 2
