@@ -9,8 +9,9 @@ use alloy_op_evm::{
     OpEvm, OpEvmContext, OpEvmFactory, OpTx, OpTxError,
 };
 use op_revm::{
-    xlayer_config::XLayerConfigSnapshot, L1BlockInfo, OpBuilder, OpHaltReason, OpSpecId,
-    OpTransaction,
+    xlayer_config::{read_config_snapshot, XLayerConfigReadError, XLayerConfigSnapshot},
+    xlayer_eoa_policy::{XLAYER_DEVNET_CHAIN_ID, XLAYER_MAINNET_CHAIN_ID, XLAYER_TESTNET_CHAIN_ID},
+    L1BlockInfo, OpBuilder, OpHaltReason, OpSpecId, OpTransaction,
 };
 use revm::{
     context::{result::EVMError, BlockEnv, CfgEnv, DBErrorMarker},
@@ -38,11 +39,30 @@ impl Default for ZkvmOpEvmFactory {
 
 // Run the node factory to inherit its chain context loading. This builds an extra node EVM
 // on each EVM creation, with unmeasured overhead.
+//
+// The node maps every failed XLayerConfig read to "no config" (`xlayer_config: None`), which
+// disables all X Layer feature gates, including the post-quantum precompiles. In the proof program
+// the database is backed by the witness, so a database error means the witness is missing state
+// the honest host would have recorded. Treating that as "no config" would let a prover choose
+// the execution rules by withholding preimages, so the proof program aborts instead. Malformed
+// config data (`InvalidFeatureData`, `TooManyWords`) is part of the state and keeps the node's
+// `None` result.
 fn load_node_chain_context<DB: Database>(db: DB, input: &EvmEnv<OpSpecId>) -> (DB, L1BlockInfo) {
     let node_evm = OpEvmFactory::<OpTx>::default().create_evm(db, input.clone());
     let chain = node_evm.ctx().chain.clone();
-    let (db, _) = node_evm.finish();
+    let (mut db, _) = node_evm.finish();
+    if chain.xlayer_config.is_none() && is_xlayer_chain(input.cfg_env.chain_id) {
+        // Only reached when the node's read failed; the re-read classifies the failure.
+        if let Err(XLayerConfigReadError::Database(err)) = read_config_snapshot(&mut db) {
+            panic!("failed to read the XLayerConfig snapshot from state: {err}");
+        }
+    }
     (db, chain)
+}
+
+/// The chains on which the node loads an XLayerConfig snapshot (`load_xlayer_evm_config`).
+const fn is_xlayer_chain(chain_id: u64) -> bool {
+    matches!(chain_id, XLAYER_DEVNET_CHAIN_ID | XLAYER_TESTNET_CHAIN_ID | XLAYER_MAINNET_CHAIN_ID)
 }
 
 /// Bridges `ZkvmOpEvmFactory` into the `PostExecEvmFactoryAdapter` path used by kona's

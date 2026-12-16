@@ -1024,62 +1024,110 @@ mod tests {
             }
         }
 
+        /// A database whose every read fails, standing in for a witness that lacks the
+        /// XLayerConfig state.
+        #[derive(Debug)]
+        struct FailingDb;
+
+        #[derive(Debug)]
+        struct TestDbError;
+
+        impl core::fmt::Display for TestDbError {
+            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+                f.write_str("injected config database failure")
+            }
+        }
+
+        impl core::error::Error for TestDbError {}
+        impl revm::database::DBErrorMarker for TestDbError {}
+
+        impl revm::Database for FailingDb {
+            type Error = TestDbError;
+
+            fn basic(
+                &mut self,
+                _: Address,
+            ) -> Result<Option<revm::state::AccountInfo>, Self::Error> {
+                Err(TestDbError)
+            }
+
+            fn code_by_hash(
+                &mut self,
+                _: alloy_primitives::B256,
+            ) -> Result<revm::state::Bytecode, Self::Error> {
+                Err(TestDbError)
+            }
+
+            fn storage(&mut self, _: Address, _: U256) -> Result<U256, Self::Error> {
+                Err(TestDbError)
+            }
+
+            fn block_hash(&mut self, _: u64) -> Result<alloy_primitives::B256, Self::Error> {
+                Err(TestDbError)
+            }
+        }
+
+        /// The node silently drops the config when the database read fails; the proof program
+        /// must not, since the prover controls which preimages the witness contains.
         #[test]
-        fn factory_omits_xlayer_config_when_database_read_fails() {
-            use alloy_primitives::B256;
-            use revm::{
-                database::DBErrorMarker,
-                state::{AccountInfo, Bytecode},
-            };
+        fn node_drops_xlayer_config_when_database_read_fails() {
+            let node =
+                OpEvmFactory::<OpTx>::default().create_evm(FailingDb, devnet_env(OpSpecId::KARST));
+            assert_eq!(node.ctx().chain.xlayer_config, None);
+        }
 
-            #[derive(Debug)]
-            struct FailingDb;
+        #[test]
+        #[should_panic(expected = "failed to read the XLayerConfig snapshot from state")]
+        fn factory_aborts_when_xlayer_config_database_read_fails() {
+            ZkvmOpEvmFactory::new().create_evm(FailingDb, devnet_env(OpSpecId::KARST));
+        }
 
-            #[derive(Debug)]
-            struct TestDbError;
+        #[test]
+        #[should_panic(expected = "failed to read the XLayerConfig snapshot from state")]
+        fn factory_with_inspector_aborts_when_xlayer_config_database_read_fails() {
+            ZkvmOpEvmFactory::new().create_evm_with_inspector(
+                FailingDb,
+                devnet_env(OpSpecId::KARST),
+                revm::inspector::NoOpInspector {},
+            );
+        }
 
-            impl core::fmt::Display for TestDbError {
-                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    f.write_str("injected config database failure")
-                }
-            }
+        /// Outside X Layer the node never reads the config, so the factory never re-reads it and
+        /// keeps the node's default chain context.
+        #[test]
+        fn factory_does_not_read_xlayer_config_on_other_chains() {
+            let mut env = devnet_env(OpSpecId::KARST);
+            env.cfg_env.chain_id = 10;
+            let node = OpEvmFactory::<OpTx>::default().create_evm(FailingDb, env.clone());
+            let zkvm = ZkvmOpEvmFactory::new().create_evm(FailingDb, env);
+            assert_eq!(zkvm.ctx().chain, node.ctx().chain);
+        }
 
-            impl core::error::Error for TestDbError {}
-            impl DBErrorMarker for TestDbError {}
+        /// Malformed config data is part of the state: the node and the proof program both fall
+        /// back to "no config" and agree.
+        #[test]
+        fn factory_matches_node_for_malformed_xlayer_config() {
+            use op_revm::xlayer_config::FEATURE_CONFIG_WORD_COUNT_LABEL;
 
-            impl revm::Database for FailingDb {
-                type Error = TestDbError;
-
-                fn basic(&mut self, _: Address) -> Result<Option<AccountInfo>, Self::Error> {
-                    Err(TestDbError)
-                }
-
-                fn code_by_hash(&mut self, _: B256) -> Result<Bytecode, Self::Error> {
-                    Err(TestDbError)
-                }
-
-                fn storage(&mut self, _: Address, _: U256) -> Result<U256, Self::Error> {
-                    Err(TestDbError)
-                }
-
-                fn block_hash(&mut self, _: u64) -> Result<B256, Self::Error> {
-                    Err(TestDbError)
-                }
-            }
+            // A word count that does not fit in `usize` is `InvalidFeatureData`.
+            let mut db = InMemoryDB::default();
+            db.insert_account_storage(
+                XLAYER_CONFIG_STATE,
+                U256::from_be_bytes(keccak256(FEATURE_CONFIG_WORD_COUNT_LABEL).0),
+                U256::MAX,
+            )
+            .unwrap();
 
             let env = devnet_env(OpSpecId::KARST);
-            let node = OpEvmFactory::<OpTx>::default().create_evm(FailingDb, env.clone());
+            let node = OpEvmFactory::<OpTx>::default().create_evm(db.clone(), env.clone());
+            assert_eq!(node.ctx().chain.xlayer_config, None);
+
             let factory = ZkvmOpEvmFactory::new();
             for zkvm in [
-                factory.create_evm(FailingDb, env.clone()),
-                factory.create_evm_with_inspector(
-                    FailingDb,
-                    env,
-                    revm::inspector::NoOpInspector {},
-                ),
+                factory.create_evm(db.clone(), env.clone()),
+                factory.create_evm_with_inspector(db, env, revm::inspector::NoOpInspector {}),
             ] {
                 assert_eq!(zkvm.ctx().chain, node.ctx().chain);
-                assert_eq!(zkvm.ctx().chain.xlayer_config, None);
                 let precompiles = &Evm::precompiles(&zkvm).inner;
                 assert!(precompiles.get(&ML_DSA).is_none());
                 assert!(precompiles.get(&SLH_DSA).is_none());
