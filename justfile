@@ -440,13 +440,11 @@ vkeys:
 build-elfs: build-range-elfs build-agg-elf
 
 # Build ELF files for range programs.
-# Pass `features=sp1-keccak` to build the Ethereum range ELF with the SP1 Keccak syscall for
-# ML-DSA-65, e.g. `just build-range-elfs features=sp1-keccak`. This changes the range vkey.
-build-range-elfs features="":
+build-range-elfs:
     #!/usr/bin/env bash
 
     cd programs/range/ethereum
-    ~/.sp1/bin/cargo-prove prove build --elf-name range-elf-embedded --docker --tag v6.1.0 --output-directory ../../../elf {{ if features != "" { "--features " + features } else { "" } }}
+    ~/.sp1/bin/cargo-prove prove build --elf-name range-elf-embedded --docker --tag v6.1.0 --output-directory ../../../elf
 
     cd ../celestia
     ~/.sp1/bin/cargo-prove prove build --elf-name celestia-range-elf-embedded --docker --tag v6.1.0 --output-directory ../../../elf

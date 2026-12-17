@@ -26,5 +26,3 @@ tracing-subscriber = { workspace = true, optional = true }
 
 [features]
 tracing-subscriber = ["dep:tracing-subscriber"]
-# Accelerate ML-DSA-65 Keccak with the SP1 syscall. Changes the ELF and range vkey.
-sp1-keccak = ["op-succinct-client-utils/sp1-keccak"]

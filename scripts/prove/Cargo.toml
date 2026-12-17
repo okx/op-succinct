@@ -15,10 +15,6 @@ path = "bin/multi.rs"
 name = "agg"
 path = "bin/agg.rs"
 
-[[bin]]
-name = "verify_range"
-path = "tools/verify_range.rs"
-
 [dependencies]
 
 # workspace

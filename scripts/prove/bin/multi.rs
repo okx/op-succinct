@@ -98,22 +98,7 @@ async fn main() -> Result<()> {
     };
 
     if args.prove {
-        if env::var("SP1_PROVER").unwrap_or_default() == "cpu" {
-            info!("[timing] witness_generation = {:?}", witness_generation_duration);
-            let t0 = Instant::now();
-            let prover = sp1_sdk::ProverClient::builder().cpu().build().await;
-            let pk = prover.setup(Elf::Static(get_range_elf_embedded())).await?;
-            info!("[timing] prover_init+setup = {:?}", t0.elapsed());
-            let t1 = Instant::now();
-            let proof = prover
-                .prove(&pk, sp1_stdin)
-                .compressed()
-                .await
-                .expect("proving failed");
-            info!("[timing] prove(compressed) = {:?}", t1.elapsed());
-            let path = save_range_proof(l2_chain_id, l2_start_block, l2_end_block, &proof)?;
-            info!("Range proof saved to {}", path.display());
-        } else if is_cluster_mode() {
+        if is_cluster_mode() {
             let proof = cluster_range_proof(args.cluster_timeout, sp1_stdin).await?;
             let path = save_range_proof(l2_chain_id, l2_start_block, l2_end_block, &proof)?;
             info!("Range proof saved to {}", path.display());

@@ -1,26 +1,20 @@
 //! [`EvmFactory`] implementation for the EVM in the ZKVM environment.
 
 use super::OpZkvmPrecompiles;
-use alloy_evm::{Database, Evm, EvmEnv, EvmFactory};
+use alloy_evm::{Database, EvmEnv, EvmFactory};
 use alloy_op_evm::{
-    post_exec::{
-        PostExecEvm, PostExecEvmFactoryHooks, PostExecExecutedTx, PostExecTxContext, WarmingState,
-    },
-    OpEvm, OpEvmContext, OpEvmFactory, OpTx, OpTxError,
+    load_xlayer_evm_config,
+    post_exec::{PostExecEvmFactoryHooks, PostExecExecutedTx, PostExecTxContext, WarmingState},
+    OpEvm, OpEvmContext, OpTx, OpTxError,
 };
-use op_revm::{
-    xlayer_config::{read_config_snapshot, XLayerConfigReadError, XLayerConfigSnapshot},
-    xlayer_eoa_policy::{XLAYER_DEVNET_CHAIN_ID, XLAYER_MAINNET_CHAIN_ID, XLAYER_TESTNET_CHAIN_ID},
-    L1BlockInfo, OpBuilder, OpHaltReason, OpSpecId, OpTransaction,
-};
+use op_revm::{OpBuilder, OpHaltReason, OpSpecId, OpTransaction};
 use revm::{
     context::{result::EVMError, BlockEnv, CfgEnv, DBErrorMarker},
     inspector::NoOpInspector,
     Context, Inspector, MainContext,
 };
 
-/// Factory producing [`OpEvm`]s for the zkVM: the node's chain context and `XLayer` precompile
-/// set, with cycle tracking around precompile calls.
+/// Factory producing [`OpEvm`]s with FPVM-accelerated precompile overrides enabled.
 #[derive(Debug, Clone)]
 pub struct ZkvmOpEvmFactory {}
 
@@ -37,45 +31,9 @@ impl Default for ZkvmOpEvmFactory {
     }
 }
 
-// Run the node factory to inherit its chain context loading. This builds an extra node EVM
-// on each EVM creation, with unmeasured overhead.
-//
-// The node maps every failed XLayerConfig read to "no config" (`xlayer_config: None`), which
-// disables all X Layer feature gates, including the post-quantum precompiles. In the proof program
-// the database is backed by the witness, so a database error means the witness is missing state
-// the honest host would have recorded. Treating that as "no config" would let a prover choose
-// the execution rules by withholding preimages, so the proof program aborts instead. Malformed
-// config data (`InvalidFeatureData`, `TooManyWords`) is part of the state and keeps the node's
-// `None` result.
-fn load_node_chain_context<DB: Database>(db: DB, input: &EvmEnv<OpSpecId>) -> (DB, L1BlockInfo) {
-    let node_evm = OpEvmFactory::<OpTx>::default().create_evm(db, input.clone());
-    let chain = node_evm.ctx().chain.clone();
-    let (mut db, _) = node_evm.finish();
-    if chain.xlayer_config.is_none() && is_xlayer_chain(input.cfg_env.chain_id) {
-        // Only reached when the node's read failed; the re-read classifies the failure.
-        if let Err(XLayerConfigReadError::Database(err)) = read_config_snapshot(&mut db) {
-            panic!("failed to read the XLayerConfig snapshot from state: {err}");
-        }
-    }
-    (db, chain)
-}
-
-/// The chains on which the node loads an XLayerConfig snapshot (`load_xlayer_evm_config`).
-const fn is_xlayer_chain(chain_id: u64) -> bool {
-    matches!(chain_id, XLAYER_DEVNET_CHAIN_ID | XLAYER_TESTNET_CHAIN_ID | XLAYER_MAINNET_CHAIN_ID)
-}
-
 /// Bridges `ZkvmOpEvmFactory` into the `PostExecEvmFactoryAdapter` path used by kona's
 /// `KonaExecutor`. Delegates to the `PostExecEvm` methods on the concrete `OpEvm`.
 impl PostExecEvmFactoryHooks for ZkvmOpEvmFactory {
-    fn xlayer_config<DB, I>(evm: &Self::Evm<DB, I>) -> Option<XLayerConfigSnapshot>
-    where
-        DB: alloy_evm::Database,
-        I: revm::Inspector<Self::Context<DB>>,
-    {
-        PostExecEvm::xlayer_config(evm)
-    }
-
     fn begin_post_exec_tx<DB, I>(evm: &mut Self::Evm<DB, I>, ctx: PostExecTxContext)
     where
         DB: alloy_evm::Database,
@@ -121,12 +79,11 @@ impl EvmFactory for ZkvmOpEvmFactory {
 
     fn create_evm<DB: Database>(
         &self,
-        db: DB,
+        mut db: DB,
         input: EvmEnv<OpSpecId>,
     ) -> Self::Evm<DB, NoOpInspector> {
-        let spec_id = input.cfg_env.spec;
-        let (db, chain) = load_node_chain_context(db, &input);
-        let precompiles = OpZkvmPrecompiles::new(spec_id, chain.xlayer_config.as_ref());
+        let chain = load_xlayer_evm_config(&mut db, input.cfg_env.chain_id, input.block_env.number);
+        let precompiles = OpZkvmPrecompiles::new(input.cfg_env.spec, chain.xlayer_config.as_ref());
         OpEvm::new(
             Context::mainnet()
                 .with_tx(OpTx(OpTransaction::builder().build_fill()))
@@ -143,13 +100,12 @@ impl EvmFactory for ZkvmOpEvmFactory {
 
     fn create_evm_with_inspector<DB: Database, I: Inspector<OpEvmContext<DB>>>(
         &self,
-        db: DB,
+        mut db: DB,
         input: EvmEnv<OpSpecId>,
         inspector: I,
     ) -> Self::Evm<DB, I> {
-        let spec_id = input.cfg_env.spec;
-        let (db, chain) = load_node_chain_context(db, &input);
-        let precompiles = OpZkvmPrecompiles::new(spec_id, chain.xlayer_config.as_ref());
+        let chain = load_xlayer_evm_config(&mut db, input.cfg_env.chain_id, input.block_env.number);
+        let precompiles = OpZkvmPrecompiles::new(input.cfg_env.spec, chain.xlayer_config.as_ref());
         OpEvm::new(
             Context::mainnet()
                 .with_tx(OpTx(OpTransaction::builder().build_fill()))
